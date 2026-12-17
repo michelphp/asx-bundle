@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html>
+<head><title>{{ asx_title ?? 'Test' }}</title></head>
+<body data-asx-path="{{ asx_path }}" data-asx-route="{{ asx_route }}" data-asx-layout="{% block asx_layout %}none{% endblock %}">
+<div data-block="layout">{% block layout %}{% endblock %}</div>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{% extends 'base.html.twig' %}
+
+{% block asx_layout %}app{% endblock %}
+
+{% block layout %}<nav>menu</nav><main data-block="main">{% block main %}<p>main</p><div data-block="detail">{% block detail %}detail{% endblock %}</div>{% endblock %}</main>{% endblock %}

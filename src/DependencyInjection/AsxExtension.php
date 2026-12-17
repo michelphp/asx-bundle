@@ -1,0 +1,29 @@
+<?php
+
+namespace Michel\AsxBundle\DependencyInjection;
+
+use Michel\AsxBundle\AsxGateway;
+use Michel\AsxBundle\AsxRenderer;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Extension\Extension;
+use Symfony\Component\DependencyInjection\Reference;
+
+final class AsxExtension extends Extension
+{
+    public function load(array $configs, ContainerBuilder $container): void
+    {
+        $config = $this->processConfiguration(new Configuration(), $configs);
+
+        $container->setParameter('asx.path', $config['path']);
+        $container->setParameter('asx.start_route', $config['start_route']);
+        $container->setParameter('asx.messages', $config['messages']);
+
+        // Public: the Kernel gets it from the container, before the routing
+        $container->register(AsxGateway::class, AsxGateway::class)
+            ->setPublic(true)
+            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%']);
+
+        $container->register(AsxRenderer::class, AsxRenderer::class)
+            ->setArguments([new Reference('twig'), new Reference('request_stack'), '%asx.path%']);
+    }
+}

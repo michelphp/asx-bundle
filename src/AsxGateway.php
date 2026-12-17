@@ -1,0 +1,266 @@
+<?php
+
+namespace Michel\AsxBundle;
+
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+// Entry point of the application, called by the Kernel for each main request:
+//   GET <path> without body → first page, rendered in full (HTML)
+//   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
+//                             fake request passed to the Symfony router, response converted to an AsxResponse
+// Symfony redirects are always followed on the server: the client receives the final screen.
+// Any other URL answers 404, except the profiler in debug. The paths served outside the protocol
+// (API, webhooks...) are let through by the Kernel, before it calls the gateway.
+final class AsxGateway
+{
+    // Attribute of the fake request: response expected as a JSON envelope (blocks), not as a full page
+    public const ATTRIBUTE = '_asx';
+    // Attribute of the fake request: layout displayed by the client
+    public const LAYOUT_ATTRIBUTE = '_asx_layout';
+    // Attribute of the fake request: [data-block] present in the client's page
+    public const BLOCKS_ATTRIBUTE = '_asx_blocks';
+
+    // Messages shown to the user for the Symfony HTTP errors (the technical detail stays in the profiler)
+    public const MESSAGES = [
+        400 => 'Invalid request.',
+        401 => 'Session expired, please log in again.',
+        403 => 'Access denied to this screen.',
+        404 => 'Screen not found.',
+        405 => 'Action not allowed on this screen.',
+        500 => 'The server encountered an error.',
+        503 => 'Service temporarily unavailable.',
+    ];
+
+    // Redirects followed before giving up
+    private const MAX_REDIRECTS = 5;
+    private const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+    // Dev tools, in debug only
+    private const DEBUG_PATHS = '#^/(_profiler|_wdt)(/|$)#';
+
+    private readonly array $messages;
+
+    /**
+     * @param string             $path       the only URL of the application, e.g. /asx (the site root is the same)
+     * @param string             $startRoute route of the first page
+     * @param array<int, string> $messages   messages of the HTTP errors, replacing MESSAGES status by status
+     */
+    public function __construct(
+        private readonly string $path,
+        private readonly string $startRoute,
+        array $messages,
+        private readonly bool $debug,
+    ) {
+        $this->messages = array_replace(self::MESSAGES, $messages);
+    }
+
+    /**
+     * @param \Closure(Request): Response $symfony normal Symfony handling of a main request (parent::handle of the Kernel)
+     */
+    public function handle(Request $request, \Closure $symfony): Response
+    {
+        $path = $request->getPathInfo();
+        if ($path !== '/' && $path !== $this->path) {
+            if ($this->debug && preg_match(self::DEBUG_PATHS, $path)) {
+                return $symfony($request);
+            }
+            return new Response('', Response::HTTP_NOT_FOUND);
+        }
+
+        if ($request->isMethod('GET') || ($request->isMethod('POST') && $this->isEmpty($request))) {
+            return $this->start($request, $symfony);
+        }
+        if ($request->isMethod('POST')) {
+            return $this->dispatch($request, $symfony);
+        }
+
+        return new Response('', Response::HTTP_METHOD_NOT_ALLOWED, ['Allow' => 'GET, POST']);
+    }
+
+    // First page: full rendering
+    private function start(Request $request, \Closure $symfony): Response
+    {
+        $fake = $this->forge($request, $this->startRoute, 'GET', [], [], [], []);
+        [$response, $cookies] = $this->follow($request, $fake, $symfony, false, []);
+
+        return $response === null
+            ? new Response('Too many redirects.', Response::HTTP_INTERNAL_SERVER_ERROR)
+            : $this->withCookies($response, $cookies);
+    }
+
+    // Application request: envelope decoded, fake request routed, response converted to an envelope
+    private function dispatch(Request $request, \Closure $symfony): Response
+    {
+        $envelope = $this->decode($request);
+        if ($envelope === null) {
+            return AsxResponse::failure(Response::HTTP_BAD_REQUEST, $this->messages[400]);
+        }
+
+        // State of the client's page: layout and displayed blocks
+        $client = ['layout' => $envelope['layout'], 'blocks' => $envelope['blocks']];
+        $fake = $this->forge($request, $envelope['route'], $envelope['method'], $envelope['query'], $envelope['data'],
+            $request->files->all(), [], true, $client);
+        [$response, $cookies] = $this->follow($request, $fake, $symfony, true, $client);
+
+        return $response === null
+            ? AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.')
+            : $this->withCookies($this->toEnvelope($response), $cookies);
+    }
+
+    // Runs the fake request and follows the Symfony redirects here (login, after a POST...):
+    // the client receives the final screen, in a single round trip.
+    // Returns [final response, or null after too many redirects; cookies set on the way]
+    private function follow(Request $request, Request $fake, \Closure $symfony, bool $partial, array $client): array
+    {
+        $cookies = [];
+
+        for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
+            $response = $symfony($fake);
+
+            // Cookies set on the way (session...): sent with the next requests and to the browser
+            foreach ($response->headers->getCookies() as $cookie) {
+                $cookies[$cookie->getName()] = $cookie;
+            }
+
+            $target = $response->isRedirection() ? $this->target($response) : null;
+            if ($target === null) {
+                return [$response, $cookies];
+            }
+
+            $fake = $this->forge($request, $target[0], 'GET', $target[1], [], [], $cookies, $partial, $client);
+        }
+
+        return [null, $cookies];
+    }
+
+    // Envelope read as JSON, or from the "_asx" field in multipart (files); null if invalid
+    private function decode(Request $request): ?array
+    {
+        $raw = str_starts_with((string) $request->headers->get('Content-Type'), 'multipart/form-data')
+            ? $request->request->get('_asx')
+            : $request->getContent();
+
+        try {
+            $envelope = json_decode((string) $raw, true, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        if (!is_array($envelope) || ($envelope['v'] ?? null) !== AsxResponse::VERSION) {
+            return null;
+        }
+
+        $route = $envelope['route'] ?? null;
+        $method = strtoupper((string) ($envelope['method'] ?? 'GET'));
+        $query = $envelope['query'] ?? [];
+        $data = $envelope['data'] ?? [];
+        $layout = $envelope['layout'] ?? null;
+        $blocks = $envelope['blocks'] ?? [];
+
+        // Internal route only: absolute path, neither host nor scheme, never the gateway itself
+        if (!is_string($route) || !preg_match('~^/(?!/)[^\s?#]*$~', $route) || $route === $this->path) {
+            return null;
+        }
+        if (!in_array($method, self::METHODS, true) || !is_array($query) || !is_array($data)) {
+            return null;
+        }
+        if ($layout !== null && !is_string($layout)) {
+            return null;
+        }
+        if (!is_array($blocks) || !array_is_list($blocks) || array_filter($blocks, 'is_string') !== $blocks) {
+            return null;
+        }
+
+        return ['route' => $route, 'method' => $method, 'query' => $query, 'data' => $data, 'layout' => $layout, 'blocks' => $blocks];
+    }
+
+    // Fake request: same client (cookies, headers, IP), real route and real method
+    private function forge(Request $request, string $route, string $method, array $query, array $data, array $files,
+        array $cookies, bool $partial = false, array $client = []): Request
+    {
+        $server = $request->server->all();
+        unset($server['CONTENT_TYPE'], $server['CONTENT_LENGTH'], $server['HTTP_CONTENT_TYPE'], $server['HTTP_CONTENT_LENGTH']);
+
+        $cookieValues = $request->cookies->all();
+        foreach ($cookies as $name => $cookie) {
+            // Cookie removed on the way (logout...): absent from the next request
+            if ($cookie->getValue() === null || $cookie->isCleared()) {
+                unset($cookieValues[$name]);
+            } else {
+                $cookieValues[$name] = $cookie->getValue();
+            }
+        }
+
+        $uri = $query === [] ? $route : $route.'?'.http_build_query($query);
+        $fake = Request::create($uri, $method, $method === 'GET' ? [] : $data, $cookieValues, $method === 'GET' ? [] : $files, $server);
+        $fake->attributes->set(self::ATTRIBUTE, $partial);
+        $fake->attributes->set(self::LAYOUT_ATTRIBUTE, $client['layout'] ?? null);
+        $fake->attributes->set(self::BLOCKS_ATTRIBUTE, $client['blocks'] ?? []);
+
+        return $fake;
+    }
+
+    // Any Symfony response brought back to the protocol (except files, sent as they are)
+    private function toEnvelope(Response $response): Response
+    {
+        if ($response instanceof AsxResponse) {
+            return $this->withDebugInfo($response, $response);
+        }
+
+        // Internal redirects were already followed (follow): only redirects out of the application remain
+        $type = (string) $response->headers->get('Content-Type');
+
+        if ($response->isRedirection()) {
+            $envelope = AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Redirect out of the application.');
+        } elseif (str_contains($type, 'json')) {
+            $envelope = AsxResponse::data(json_decode((string) $response->getContent(), true), $response->getStatusCode());
+        } elseif ($response->getStatusCode() >= 400) {
+            $status = $response->getStatusCode();
+            $envelope = AsxResponse::failure($status, $this->messages[$status] ?? 'Error '.$status.'.');
+        } elseif ($type === '' || str_starts_with($type, 'text/html')) {
+            $envelope = AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Response out of the ASX protocol.');
+        } else {
+            // File (PDF, export...): downloaded as it is by the client
+            return $response;
+        }
+
+        return $this->withDebugInfo($response, $envelope);
+    }
+
+    // Target of a Symfony redirect: [route, query], null if out of the application
+    private function target(Response $response): ?array
+    {
+        $location = (string) $response->headers->get('Location');
+        $parts = parse_url($location);
+        if ($location === '' || $parts === false || isset($parts['scheme']) && !isset($parts['path'])) {
+            return null;
+        }
+
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+
+        return [$parts['path'] ?? '/', $query];
+    }
+
+    private function withCookies(Response $response, array $cookies): Response
+    {
+        foreach ($cookies as $cookie) {
+            $response->headers->setCookie($cookie);
+        }
+        return $response;
+    }
+
+    // In dev: link to the profiler of the fake request, to debug from the browser console
+    private function withDebugInfo(Response $source, Response $envelope): Response
+    {
+        if ($this->debug && $envelope instanceof AsxResponse && $source->headers->has('X-Debug-Token-Link')) {
+            $envelope->withDebug(['profiler' => $source->headers->get('X-Debug-Token-Link')]);
+        }
+        return $envelope;
+    }
+
+    private function isEmpty(Request $request): bool
+    {
+        return $request->getContent() === '' && $request->request->count() === 0 && $request->files->count() === 0;
+    }
+}

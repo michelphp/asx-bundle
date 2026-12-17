@@ -1,0 +1,41 @@
+<?php
+
+namespace Michel\AsxBundle\DependencyInjection;
+
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+use Symfony\Component\Config\Definition\ConfigurationInterface;
+
+final class Configuration implements ConfigurationInterface
+{
+    public function getConfigTreeBuilder(): TreeBuilder
+    {
+        $treeBuilder = new TreeBuilder('asx');
+        $rootNode = $treeBuilder->getRootNode();
+
+        $rootNode
+            ->children()
+            ->scalarNode('path')
+            ->info('The only URL of the application (the site root is the same)')
+            ->defaultValue('/asx')
+            ->validate()
+            ->ifTrue(fn ($path) => !is_string($path) || !preg_match('~^/[^/?#\s][^?#\s]*$~', $path))
+            ->thenInvalid('The path must start with a slash, without query string, e.g. /asx; got %s.')
+            ->end()
+            ->end()
+
+            ->scalarNode('start_route')
+            ->info('Route of the first page')
+            ->defaultValue('/')
+            ->end()
+
+            ->arrayNode('messages')
+            ->info('Messages shown for the HTTP errors, by status (e.g. 403: "Access denied.")')
+            ->useAttributeAsKey('status')
+            ->scalarPrototype()->end()
+            ->end()
+            ->end()
+        ;
+
+        return $treeBuilder;
+    }
+}

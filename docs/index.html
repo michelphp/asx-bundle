@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsxBundle — one URL for your whole Symfony application</title>
+<meta name="description" content="AsxBundle puts a Symfony application behind a single URL. Every screen goes through one endpoint, Twig renders only the blocks that change, a dependency-free ES module swaps them. Symfony 5.4, 6 and 7.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="./">asx-bundle<span>/</span></a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#why">Why ASX</a>
+      <a href="#compare">Compare</a>
+      <a href="docs.html">Documentation</a>
+      <a href="https://github.com/michelphp/asx-bundle">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <div class="hero">
+      <p class="eyebrow">PHP 8.1+ · Symfony 5.4, 6, 7 · Twig · zero JS dependency</p>
+      <h1>One URL. Every screen behind it.</h1>
+      <p class="lead">Your routes, controllers, firewall and forms stay plain Symfony. The browser only ever talks to <code>/asx</code>: the real route travels in the request body, Twig renders the blocks that change, one small ES module swaps them in the page.</p>
+      <div class="actions">
+        <a class="button primary" href="docs.html#install">Install AsxBundle</a>
+        <a class="button" href="docs.html">Read the docs</a>
+      </div>
+    </div>
+  </div>
+
+  <section id="how">
+    <div class="wrap">
+      <p class="label">How it works</p>
+      <h2>Ask. Route. Swap.</h2>
+      <p class="section-lead">Three steps, all visible. The gateway sits in your Kernel, before the router; everything after it is the Symfony you know.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>1. Ask</h3>
+          <p>A click on <code>&lt;a data-route="/client/12"&gt;</code> sends <code>POST /asx</code> with <code>{ route, method, query, data, blocks }</code>. The address bar never changes.</p>
+        </div>
+        <div class="card">
+          <h3>2. Route</h3>
+          <p><code>AsxGateway</code> builds a real request for <code>/client/12</code> and hands it to Symfony: firewall, <code>access_control</code>, router, controller. Redirects are followed on the server.</p>
+        </div>
+        <div class="card">
+          <h3>3. Swap</h3>
+          <p><code>AsxRenderer</code> renders only the Twig blocks the page needs. The client puts them in the matching <code>[data-block]</code> and keeps the browser history.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="wrap">
+      <p class="label">Why ASX</p>
+      <h2>Less surface, same Symfony.</h2>
+      <p class="section-lead">A single entry point means a single thing to watch, and nothing to learn on the server side.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Nothing to scan</h3>
+          <p>Every URL but <code>/asx</code> answers 404. Your route map is not exposed to crawlers and scanners. The paths you choose (API, webhooks) are let through by an <code>if</code> in your Kernel.</p>
+        </div>
+        <div class="card">
+          <h3>Your controllers</h3>
+          <p>Routes, attributes, security voters, forms, Twig: unchanged. A controller returns <code>$asx-&gt;render()</code> instead of <code>$this-&gt;render()</code>, and that is the whole server-side change.</p>
+        </div>
+        <div class="card">
+          <h3>Master-detail for free</h3>
+          <p>Ask for the <code>detail</code> block: if the page already shows it, only the detail comes back; if not, the whole screen does. The server decides, the client just swaps.</p>
+        </div>
+        <div class="card">
+          <h3>No framework</h3>
+          <p>One ES module of about 460 lines, no dependency, no build required. Four PHP classes in the bundle, no YAML, no compiler pass.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <p class="label">Compare</p>
+      <h2>A classic Symfony app, behind one door.</h2>
+      <p class="section-lead">The server code barely moves. What changes is what the browser sees, and what goes over the wire.</p>
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th></th><th>Classic Symfony app</th><th class="us">With AsxBundle</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>URLs answering from outside</td><td>Every route</td><td class="us"><code>/asx</code>, plus the paths your Kernel lets through</td></tr>
+            <tr><td>Navigation</td><td>Full page load</td><td class="us">Only the changed Twig blocks</td></tr>
+            <tr><td>Redirect after a form</td><td>Followed by the browser, one more round trip</td><td class="us">Followed on the server, one round trip</td></tr>
+            <tr><td>Form errors</td><td>Page rendered again</td><td class="us">Fields marked <code>aria-invalid</code>, typing and focus kept</td></tr>
+            <tr><td>Downloads (PDF, CSV)</td><td>Separate URL</td><td class="us">Same endpoint, file saved by the client</td></tr>
+            <tr><td>Security, routing, controllers</td><td>Symfony</td><td class="us">Symfony, unchanged</td></tr>
+            <tr><td>JavaScript</td><td>Up to you</td><td class="us">One ES module, no dependency</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="never">
+    <div class="wrap">
+      <p class="label">Scope</p>
+      <h2>What AsxBundle will never do</h2>
+      <p class="section-lead">The bundle carries the request; everything else stays in your hands.</p>
+      <ul class="never">
+        <li>replace your firewall</li>
+        <li>decide which paths stay public</li>
+        <li>send an HTTP redirect</li>
+        <li>render HTML in JavaScript</li>
+        <li>require a JS framework or a build step</li>
+        <li>impose a CSS framework</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="get">
+    <div class="wrap">
+      <p class="label">Get AsxBundle</p>
+      <h2>One Composer command.</h2>
+      <p class="section-lead">Add the bundle, five lines in your Kernel, two attributes on your <code>&lt;body&gt;</code>, and import the client.</p>
+      <pre>$ composer require michel/asx-bundle</pre>
+      <div class="actions">
+        <a class="button primary" href="docs.html#quick-start">Quick start guide</a>
+        <a class="button" href="docs.html#kernel">The Kernel</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">AsxBundle · <a href="https://github.com/michelphp/asx-bundle">Source on GitHub</a> · <a href="docs.html">Documentation</a></div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,184 @@
+<?php
+
+namespace Test\Michel\AsxBundle;
+
+use Michel\AsxBundle\AsxGateway;
+use Michel\AsxBundle\AsxRenderer;
+use Michel\UniTester\TestCase;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Test\Michel\AsxBundle\Fixtures\TestKernel;
+
+final class AsxGatewayTest extends TestCase
+{
+    private TestKernel $kernel;
+
+    protected function setUp(): void
+    {
+        $this->kernel = new TestKernel('test', true);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->kernel->shutdown();
+    }
+
+    protected function execute(): void
+    {
+        $this->testServicesAreWired();
+        $this->testFirstPageIsFullHtml();
+        $this->testRootIsTheSameAsThePath();
+        $this->testOtherUrlsAnswerNotFound();
+        $this->testKernelLetsItsOwnPathsThrough();
+        $this->testSameLayoutSendsTheRequestedBlocks();
+        $this->testOtherLayoutSendsTheWholeLayout();
+        $this->testMissingBlockSendsMain();
+        $this->testRedirectIsFollowedOnTheServer();
+        $this->testFormErrors();
+        $this->testConfiguredMessage();
+        $this->testDefaultMessage();
+        $this->testInvalidEnvelope();
+        $this->testFileIsSentAsItIs();
+        $this->testRendererOutsideTheGatewayRendersTheFullPage();
+    }
+
+    private function testServicesAreWired(): void
+    {
+        $this->kernel->boot();
+        $container = $this->kernel->getContainer();
+
+        $this->assertInstanceOf(AsxGateway::class, $container->get(AsxGateway::class));
+        $this->assertStrictEquals('/app', $container->getParameter('asx.path'));
+        $this->assertStrictEquals('/', $container->getParameter('asx.start_route'));
+        $this->assertStrictEquals([404 => 'Not here.'], $container->getParameter('asx.messages'));
+    }
+
+    private function testFirstPageIsFullHtml(): void
+    {
+        $response = $this->kernel->handle(Request::create('/app'));
+
+        $this->assertStrictEquals(200, $response->getStatusCode());
+        $this->assertStringContains($response->getContent(), 'data-asx-path="/app"');
+        $this->assertStringContains($response->getContent(), 'data-asx-route="/"');
+        $this->assertStringContains($response->getContent(), 'data-asx-layout="app"');
+    }
+
+    private function testRootIsTheSameAsThePath(): void
+    {
+        $response = $this->kernel->handle(Request::create('/'));
+
+        $this->assertStringContains($response->getContent(), 'data-asx-route="/"');
+    }
+
+    private function testOtherUrlsAnswerNotFound(): void
+    {
+        $this->assertStrictEquals(404, $this->kernel->handle(Request::create('/asx'))->getStatusCode());
+        $this->assertStrictEquals(404, $this->kernel->handle(Request::create('/detail'))->getStatusCode());
+    }
+
+    private function testKernelLetsItsOwnPathsThrough(): void
+    {
+        $response = $this->kernel->handle(Request::create('/api/ping'));
+
+        $this->assertStrictEquals('{"pong":true}', $response->getContent());
+    }
+
+    private function testSameLayoutSendsTheRequestedBlocks(): void
+    {
+        $envelope = $this->send(['route' => '/', 'layout' => 'app', 'blocks' => ['layout', 'main']]);
+
+        $this->assertStrictEquals(200, $envelope['status']);
+        $this->assertStrictEquals('/', $envelope['route']);
+        $this->assertStrictEquals('Home', $envelope['title']);
+        $this->assertStrictEquals(['main'], array_keys($envelope['blocks']));
+    }
+
+    private function testOtherLayoutSendsTheWholeLayout(): void
+    {
+        $envelope = $this->send(['route' => '/', 'layout' => 'none', 'blocks' => ['layout']]);
+
+        $this->assertStrictEquals(['layout'], array_keys($envelope['blocks']));
+    }
+
+    private function testMissingBlockSendsMain(): void
+    {
+        $envelope = $this->send(['route' => '/detail', 'layout' => 'app', 'blocks' => ['layout', 'main']]);
+        $this->assertStrictEquals(['main'], array_keys($envelope['blocks']));
+
+        $envelope = $this->send(['route' => '/detail', 'layout' => 'app', 'blocks' => ['layout', 'main', 'detail']]);
+        $this->assertStrictEquals(['detail'], array_keys($envelope['blocks']));
+    }
+
+    private function testRedirectIsFollowedOnTheServer(): void
+    {
+        $envelope = $this->send(['route' => '/save', 'method' => 'POST', 'data' => ['name' => 'Paris'], 'layout' => 'app', 'blocks' => ['layout', 'main', 'detail']]);
+
+        $this->assertStrictEquals(200, $envelope['status']);
+        $this->assertStrictEquals('/detail', $envelope['route']);
+        $this->assertNull($envelope['redirect']);
+    }
+
+    private function testFormErrors(): void
+    {
+        $envelope = $this->send(['route' => '/save', 'method' => 'POST', 'data' => ['name' => ''], 'layout' => 'app', 'blocks' => ['layout', 'main']]);
+
+        $this->assertStrictEquals(422, $envelope['status']);
+        $this->assertStrictEquals(['name' => ['Required.']], $envelope['errors']);
+    }
+
+    private function testConfiguredMessage(): void
+    {
+        $envelope = $this->send(['route' => '/missing']);
+
+        $this->assertStrictEquals(404, $envelope['status']);
+        $this->assertStrictEquals([['type' => 'error', 'text' => 'Not here.']], $envelope['messages']);
+    }
+
+    private function testDefaultMessage(): void
+    {
+        $envelope = $this->send(['route' => '/save', 'method' => 'GET']);
+
+        $this->assertStrictEquals(405, $envelope['status']);
+        $this->assertStrictEquals([['type' => 'error', 'text' => AsxGateway::MESSAGES[405]]], $envelope['messages']);
+    }
+
+    private function testInvalidEnvelope(): void
+    {
+        $this->assertStrictEquals(400, $this->send(['route' => 'https://example.com/'])['status']);
+        $this->assertStrictEquals(400, $this->send(['route' => '/app'])['status']);
+        $this->assertStrictEquals(400, $this->send(['route' => '/', 'v' => 2])['status']);
+    }
+
+    private function testFileIsSentAsItIs(): void
+    {
+        $response = $this->post(['route' => '/export']);
+
+        $this->assertStringStartsWith($response->headers->get('Content-Type'), 'text/csv');
+        $this->assertStrictEquals("a;b\n", $response->getContent());
+    }
+
+    private function testRendererOutsideTheGatewayRendersTheFullPage(): void
+    {
+        $this->kernel->boot();
+        $renderer = $this->kernel->getContainer()->get('test.service_container')->get(AsxRenderer::class);
+
+        $this->assertStringContains($renderer->render('home.html.twig')->getContent(), '<!DOCTYPE html>');
+    }
+
+    private function send(array $envelope): array
+    {
+        $response = $this->post($envelope);
+        $this->assertStrictEquals(200, $response->getStatusCode());
+        $this->assertStrictEquals('application/json', $response->headers->get('Content-Type'));
+
+        return json_decode($response->getContent(), true);
+    }
+
+    private function post(array $envelope): Response
+    {
+        $envelope += ['v' => 1, 'method' => 'GET', 'query' => [], 'data' => [], 'layout' => null, 'blocks' => []];
+        $request = Request::create('/app', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($envelope));
+
+        return $this->kernel->handle($request);
+    }
+}

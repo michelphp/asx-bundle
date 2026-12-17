@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsxBundle documentation</title>
+<meta name="description" content="Install and use AsxBundle: configuration, the Kernel gateway, controllers, Twig blocks, markup, forms, files, the JavaScript client, the protocol, security and debugging.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="./">asx-bundle<span>/</span></a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="./">Home</a>
+      <a href="docs.html">Documentation</a>
+      <a href="https://github.com/michelphp/asx-bundle">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+<div class="docs">
+
+<nav class="toc" aria-label="Documentation">
+  <ol>
+    <li><a href="#install">1. Install</a></li>
+    <li><a href="#quick-start">2. Quick start</a></li>
+    <li><a href="#config">3. Configuration</a></li>
+    <li><a href="#kernel">4. The Kernel</a></li>
+    <li><a href="#controllers">5. Controllers</a></li>
+    <li><a href="#templates">6. Templates and blocks</a></li>
+    <li><a href="#markup">7. Markup</a></li>
+    <li><a href="#forms">8. Forms and errors</a></li>
+    <li><a href="#files">9. Files</a></li>
+    <li><a href="#client">10. JavaScript client</a></li>
+    <li><a href="#protocol">11. Protocol</a></li>
+    <li><a href="#security">12. Security</a></li>
+    <li><a href="#debug">13. Debugging</a></li>
+  </ol>
+</nav>
+
+<article>
+<h1>Documentation</h1>
+<p>Everything AsxBundle does, in the order you need it. The browser talks to one URL; behind it, every request is a plain Symfony request, through your firewall, your router and your controllers.</p>
+
+<h2 id="install">1. Install</h2>
+<pre>$ composer require michel/asx-bundle</pre>
+<div class="table-box">
+<table>
+  <thead><tr><th>Requirement</th><th>Version</th></tr></thead>
+  <tbody>
+    <tr><td>PHP</td><td>8.1 or later</td></tr>
+    <tr><td>Symfony</td><td>5.4, 6 or 7</td></tr>
+    <tr><td>Twig</td><td>2.13 or 3, with TwigBundle</td></tr>
+    <tr><td>Browser</td><td>ES2022 modules (private class fields, <code>??=</code>)</td></tr>
+  </tbody>
+</table>
+</div>
+<pre><span class="c">// config/bundles.php</span>
+Michel\AsxBundle\AsxBundle::<span class="k">class</span> => [<span class="v">'all'</span> => <span class="v">true</span>],</pre>
+
+<h2 id="quick-start">2. Quick start</h2>
+<p>Four steps: the Kernel, the base template, a controller, the client.</p>
+<h3>The Kernel</h3>
+<pre><span class="c">// src/Kernel.php</span>
+<span class="k">use</span> Michel\AsxBundle\AsxGateway;
+<span class="k">use</span> Symfony\Component\HttpFoundation\Request;
+<span class="k">use</span> Symfony\Component\HttpFoundation\Response;
+
+<span class="k">class</span> Kernel <span class="k">extends</span> BaseKernel
+{
+    <span class="k">use</span> MicroKernelTrait;
+
+    <span class="k">public function</span> handle(Request $request, int $type = self::MAIN_REQUEST, bool $catch = <span class="v">true</span>): Response
+    {
+        <span class="k">if</span> ($type !== self::MAIN_REQUEST) {
+            <span class="k">return</span> parent::handle($request, $type, $catch);
+        }
+
+        $this->boot();
+
+        <span class="k">return</span> $this->getContainer()->get(AsxGateway::<span class="k">class</span>)
+            ->handle($request, <span class="k">fn</span> (Request $fake): Response => parent::handle($fake, $type, $catch));
+    }
+}</pre>
+<h3>The base template</h3>
+<pre><span class="c">{# templates/base.html.twig #}</span>
+&lt;body data-asx-path=<span class="v">"{{ asx_path }}"</span> data-asx-route=<span class="v">"{{ asx_route }}"</span>
+      data-asx-layout=<span class="v">"{% block asx_layout %}none{% endblock %}"</span>&gt;
+    &lt;div data-block=<span class="v">"layout"</span>&gt;{% block layout %}{% endblock %}&lt;/div&gt;
+&lt;/body&gt;</pre>
+<h3>A controller</h3>
+<pre><span class="k">use</span> Michel\AsxBundle\AsxRenderer;
+
+<span class="k">final class</span> ClientController
+{
+    #[Route(<span class="v">'/clients'</span>)]
+    <span class="k">public function</span> index(AsxRenderer $asx): Response
+    {
+        <span class="k">return</span> $asx->render(<span class="v">'client/index.html.twig'</span>, [<span class="v">'clients'</span> => ...], <span class="v">'Clients'</span>);
+    }
+}</pre>
+<h3>The client</h3>
+<pre><span class="c">// assets/app.js</span>
+<span class="k">import</span> Asx <span class="k">from</span> <span class="v">'../vendor/michel/asx-bundle/assets/asx.js'</span>;
+
+Asx.start();</pre>
+<p>Then link screens with <code>&lt;a data-route="/clients"&gt;</code>. Open <code>/asx</code> (or <code>/</code>): the first page is rendered in full, every next screen comes as blocks.</p>
+
+<h2 id="config">3. Configuration</h2>
+<p>Every option has a default: the bundle works without any configuration file.</p>
+<pre><span class="c"># config/packages/asx.yaml</span>
+<span class="k">asx:</span>
+  <span class="k">path:</span> <span class="v">/asx</span>
+  <span class="k">start_route:</span> <span class="v">/</span>
+  <span class="k">messages:</span>
+    <span class="k">403:</span> <span class="v">'Accès refusé à cet écran.'</span>
+    <span class="k">404:</span> <span class="v">'Écran introuvable.'</span></pre>
+<div class="table-box">
+<table>
+  <thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>path</code></td><td><code>/asx</code></td><td>The only URL of the application. The site root <code>/</code> serves the same first page.</td></tr>
+    <tr><td><code>start_route</code></td><td><code>/</code></td><td>Route rendered on the first page. A redirect from it (login...) is followed.</td></tr>
+    <tr><td><code>messages</code></td><td>English, see <code>AsxGateway::MESSAGES</code></td><td>Message shown to the user for an HTTP error status, by status. The statuses you give replace the defaults one by one.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The values are also available as the parameters <code>asx.path</code>, <code>asx.start_route</code> and <code>asx.messages</code>.</p>
+
+<h2 id="kernel">4. The Kernel</h2>
+<p>The gateway works before the router, so it lives in <code>Kernel::handle()</code>. For each request coming from the browser it builds a <em>fake</em> request for the real route, and runs it as a main request through <code>parent::handle()</code>: the firewall, <code>access_control</code>, listeners and the profiler see a normal request.</p>
+<div class="table-box">
+<table>
+  <thead><tr><th>Request</th><th>Answer</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET /asx</code>, <code>GET /</code></td><td>First page, full HTML (<code>start_route</code>)</td></tr>
+    <tr><td><code>POST /asx</code> with an envelope</td><td>JSON envelope, or the file for a download</td></tr>
+    <tr><td><code>/_profiler</code>, <code>/_wdt</code></td><td>Let through, in debug only</td></tr>
+    <tr><td>Any other URL</td><td>404, empty</td></tr>
+  </tbody>
+</table>
+</div>
+<h3>Your own paths</h3>
+<p>The bundle does not decide which paths stay public: your Kernel does, with an <code>if</code> before the gateway. An API, a webhook, a link sent by email, a QR code:</p>
+<pre><span class="k">if</span> ($type !== self::MAIN_REQUEST
+    || str_starts_with($request->getPathInfo(), <span class="v">'/api/'</span>)
+    || str_starts_with($request->getPathInfo(), <span class="v">'/webhook/stripe'</span>)) {
+    <span class="k">return</span> parent::handle($request, $type, $catch);
+}</pre>
+<p>Those paths are served by Symfony as usual, out of the protocol. Keep your firewall rules on them.</p>
+<div class="note"><strong>HTTP cache.</strong> <code>$this->boot()</code> before the gateway skips the <code>http_cache</code> of the framework. Behind ASX, every answer is personal and sent by POST: put a reverse proxy cache on your public paths only.</div>
+
+<h2 id="controllers">5. Controllers</h2>
+<h3>AsxRenderer</h3>
+<pre>$asx->render(
+    <span class="v">'client/show.html.twig'</span>,  <span class="c">// template</span>
+    [<span class="v">'client'</span> => $client],     <span class="c">// context</span>
+    <span class="v">'Client 12'</span>,              <span class="c">// title of the tab</span>
+    [<span class="v">'detail'</span>],               <span class="c">// blocks to send, default ['main']</span>
+    <span class="v">200</span>                       <span class="c">// status</span>
+);</pre>
+<p>On the first page it renders the whole template. Through the gateway it renders only the blocks, and returns an <code>AsxResponse</code>. The context receives <code>asx_path</code>, <code>asx_route</code> and <code>asx_title</code>.</p>
+<h3>Redirects</h3>
+<p>Return a normal <code>RedirectResponse</code> (or <code>$this->redirectToRoute()</code>): the gateway follows it on the server and the client receives the final screen, in one round trip. Up to 5 redirects in a row.</p>
+<h3>AsxResponse</h3>
+<p>When the answer is not a screen:</p>
+<div class="table-box">
+<table>
+  <thead><tr><th>Method</th><th>Use</th></tr></thead>
+  <tbody>
+    <tr><td><code>AsxResponse::redirect($route, $query)</code></td><td>Ask the client to load another route itself</td></tr>
+    <tr><td><code>AsxResponse::data($data)</code></td><td>Raw data, for a JS component or a mobile app</td></tr>
+    <tr><td><code>AsxResponse::failure($status, $message)</code></td><td>Business failure with a message</td></tr>
+    <tr><td><code>->withMessage($type, $text)</code></td><td>Message <code>success</code>, <code>error</code>, <code>warning</code> or <code>info</code></td></tr>
+    <tr><td><code>->withErrors($errors)</code></td><td>Form errors, see <a href="#forms">Forms</a></td></tr>
+    <tr><td><code>->withEvent($name, $detail)</code></td><td>A <code>CustomEvent</code> dispatched on <code>document</code> after rendering</td></tr>
+    <tr><td><code>->withStatus($status)</code></td><td>Business status (the HTTP status stays 200)</td></tr>
+  </tbody>
+</table>
+</div>
+<p>A <code>JsonResponse</code> becomes an envelope with its data; a response with any other content type (PDF, CSV...) goes to the browser as it is.</p>
+
+<h2 id="templates">6. Templates and blocks</h2>
+<p>A template declares three things: its layout name, the <code>layout</code> block and, inside it, the <code>main</code> block. Any other block wrapped in a <code>data-block</code> element can be sent alone.</p>
+<pre>{% extends <span class="v">'base.html.twig'</span> %}
+
+{% block asx_layout %}app{% endblock %}
+
+{% block layout %}
+    &lt;nav&gt;...&lt;/nav&gt;
+    &lt;main data-block=<span class="v">"main"</span>&gt;{% block main %}
+        &lt;table&gt;...&lt;/table&gt;
+        &lt;aside data-block=<span class="v">"detail"</span>&gt;{% block detail %}...{% endblock %}&lt;/aside&gt;
+    {% endblock %}&lt;/main&gt;
+{% endblock %}</pre>
+<p>The client sends the list of the <code>[data-block]</code> present in its page. The renderer chooses:</p>
+<ul>
+  <li>the page shows another layout (login → application): the whole <code>layout</code> block;</li>
+  <li>a requested block is missing from the page (the user comes from another screen): the <code>main</code> block;</li>
+  <li>otherwise: the requested blocks only (master-detail: the list stays, the detail changes).</li>
+</ul>
+<p>A <code>&lt;dialog data-block="preview"&gt;</code> works the same way: render the <code>preview</code> block and open the dialog on <code>asx:render</code>.</p>
+
+<h2 id="markup">7. Markup</h2>
+<div class="table-box">
+<table>
+  <thead><tr><th>Attribute</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>data-route="/client/12"</code></td><td>On any element: navigation. On a <code>&lt;form&gt;</code> or a submit button: the route the form is sent to.</td></tr>
+    <tr><td><code>data-method="POST"</code></td><td>Method of a link or a button. A form uses its <code>method</code>.</td></tr>
+    <tr><td><code>data-params='{"page":2}'</code></td><td>Query (GET) or data (other methods) of a link.</td></tr>
+    <tr><td><code>data-confirm="Delete?"</code></td><td>Asks <code>Asx.confirm()</code> first.</td></tr>
+    <tr><td><code>data-history="none"</code></td><td>Out of the browser history (modal, picker).</td></tr>
+    <tr><td><code>data-block="name"</code></td><td>Container that receives the block <code>name</code>.</td></tr>
+  </tbody>
+</table>
+</div>
+<pre>&lt;a data-route=<span class="v">"/client/12"</span>&gt;Client 12&lt;/a&gt;
+&lt;button data-route=<span class="v">"/client/12/delete"</span> data-method=<span class="v">"POST"</span> data-confirm=<span class="v">"Delete?"</span>&gt;Delete&lt;/button&gt;
+&lt;form data-route=<span class="v">"/client/save"</span> method=<span class="v">"post"</span>&gt;...&lt;/form&gt;</pre>
+<p>Ctrl, Shift or middle click on a link are left to the browser.</p>
+
+<h2 id="forms">8. Forms and errors</h2>
+<p>Field names keep the PHP rules: <code>client[name]</code>, <code>tags[]</code>. A GET form sends its fields as query, the others as data: <code>$request->request</code> and the Symfony Form component read them as usual, CSRF token included.</p>
+<p>An invalid form answers with status 422 and the errors by field name:</p>
+<pre><span class="k">return</span> $asx->render(<span class="v">'client/edit.html.twig'</span>, [...], <span class="v">'Client'</span>, [<span class="v">'main'</span>], <span class="v">422</span>)
+    ->withErrors([<span class="v">'client[name]'</span> => [<span class="v">'Required.'</span>], <span class="v">''</span> => [<span class="v">'Global error.'</span>]]);</pre>
+<p>The client sets <code>aria-invalid="true"</code> on each field and adds <code>&lt;small class="asx-error"&gt;</code> after it. A field it cannot find, and the key <code>""</code>, become <code>asx:message</code> events. While the form is sent, the form and its button carry <code>aria-busy</code>.</p>
+<p>If a block is replaced while the user types in it (a recalculation), the field gets the focus back in the new content, found by <code>id</code>, else by <code>name</code>.</p>
+
+<h2 id="files">9. Files</h2>
+<h3>Upload</h3>
+<p>A form with a file input is sent as multipart: the envelope travels in the <code>_asx</code> field, the files under their own name. On the server, <code>$request->files</code> works as usual.</p>
+<h3>Download</h3>
+<p>A controller returns the file (<code>Content-Type</code> other than JSON or HTML, <code>Content-Disposition</code> with the file name); the client saves it. A button inside the filter form downloads what the list shows:</p>
+<pre>&lt;button type=<span class="v">"submit"</span> form=<span class="v">"filters"</span> data-route=<span class="v">"/clients/export"</span>&gt;Export CSV&lt;/button&gt;</pre>
+
+<h2 id="client">10. JavaScript client</h2>
+<p><code>assets/asx.js</code> is one ES module, without dependency. Import it with your build tool (Webpack Encore, Vite...), or add <code>vendor/michel/asx-bundle/assets</code> to the paths of AssetMapper.</p>
+<h3>Methods</h3>
+<div class="table-box">
+<table>
+  <thead><tr><th>Method</th><th>Use</th></tr></thead>
+  <tbody>
+    <tr><td><code>Asx.start()</code></td><td>Binds the listeners, reads <code>data-asx-path</code>; after F5, reloads the screen the user was on.</td></tr>
+    <tr><td><code>Asx.navigate(route, query)</code></td><td>GET navigation from your code.</td></tr>
+    <tr><td><code>Asx.submit(form, submitter)</code></td><td>Sends a form from your code.</td></tr>
+    <tr><td><code>Asx.send(request, options)</code></td><td>Any request: <code>{route, method, query, data}</code>, <code>options.history</code> = <code>push</code>, <code>replace</code> or <code>none</code>.</td></tr>
+  </tbody>
+</table>
+</div>
+<h3>Settings</h3>
+<pre>Asx.timeout = <span class="v">30000</span>;        <span class="c">// ms before "the server does not answer"</span>
+Asx.loaderDelay = <span class="v">150</span>;     <span class="c">// ms before html[aria-busy], against flickering</span>
+Asx.messages = {
+    timeout: <span class="v">'Le serveur ne répond pas.'</span>,
+    network: <span class="v">'Erreur de communication avec le serveur.'</span>,
+    redirects: <span class="v">'Trop de redirections.'</span>,
+};
+Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&lt;boolean&gt;</span></pre>
+<h3>Events</h3>
+<p>Dispatched on <code>document</code>. The bundle shows nothing by itself: listen and display with your own CSS.</p>
+<div class="table-box">
+<table>
+  <thead><tr><th>Event</th><th><code>detail</code></th></tr></thead>
+  <tbody>
+    <tr><td><code>asx:render</code></td><td>The whole envelope, after the blocks are in the page.</td></tr>
+    <tr><td><code>asx:message</code></td><td><code>{type, text}</code>, one event per message.</td></tr>
+    <tr><td><code>asx:error</code></td><td><code>{status, messages, profiler, route}</code>: status ≥ 400 except 422, or 0 for a network failure.</td></tr>
+    <tr><td><code>asx:loading</code></td><td><code>true</code> or <code>false</code>.</td></tr>
+  </tbody>
+</table>
+</div>
+<pre>document.addEventListener(<span class="v">'asx:error'</span>, (event) => {
+    alert(event.detail.messages.map((message) => message.text).join(<span class="v">' '</span>));
+});</pre>
+
+<h2 id="protocol">11. Protocol</h2>
+<p>Version 1. Every request is a <code>POST</code> on <code>path</code>, every answer is HTTP 200: the business status travels in the envelope.</p>
+<h3>Request</h3>
+<pre>{
+  <span class="k">"v"</span>: <span class="v">1</span>,
+  <span class="k">"route"</span>: <span class="v">"/client/12"</span>,
+  <span class="k">"method"</span>: <span class="v">"GET"</span>,
+  <span class="k">"query"</span>: {},
+  <span class="k">"data"</span>: {},
+  <span class="k">"layout"</span>: <span class="v">"app"</span>,
+  <span class="k">"blocks"</span>: [<span class="v">"layout"</span>, <span class="v">"main"</span>]
+}</pre>
+<p><code>route</code> must be an absolute path, without host, scheme or query, and never <code>path</code> itself; <code>method</code> is GET, POST, PUT, PATCH or DELETE. Anything else answers status 400.</p>
+<h3>Response</h3>
+<pre>{
+  <span class="k">"v"</span>: <span class="v">1</span>,
+  <span class="k">"status"</span>: <span class="v">200</span>,
+  <span class="k">"route"</span>: <span class="v">"/client/12"</span>,
+  <span class="k">"title"</span>: <span class="v">"Client 12"</span>,
+  <span class="k">"layout"</span>: <span class="v">"app"</span>,
+  <span class="k">"blocks"</span>: { <span class="k">"main"</span>: <span class="v">"&lt;html&gt;"</span> },
+  <span class="k">"redirect"</span>: <span class="v">null</span>,
+  <span class="k">"messages"</span>: [{ <span class="k">"type"</span>: <span class="v">"success"</span>, <span class="k">"text"</span>: <span class="v">"Saved."</span> }],
+  <span class="k">"errors"</span>: <span class="v">null</span>,
+  <span class="k">"data"</span>: <span class="v">null</span>,
+  <span class="k">"events"</span>: []
+}</pre>
+<p>Any client can speak it: a native mobile app reads the same endpoint and uses <code>data</code>.</p>
+
+<h2 id="security">12. Security</h2>
+<ul>
+  <li><strong>One door.</strong> Every path but <code>path</code>, <code>/</code> and the ones your Kernel lets through answers 404: scanners do not see your routes.</li>
+  <li><strong>Your firewall still decides.</strong> Each fake request goes through the firewall and <code>access_control</code> like a normal one. The gateway is not an authorization layer: keep your rules and voters.</li>
+  <li><strong>Same session.</strong> The fake request carries the cookies, headers and IP of the browser. Cookies set on the way (login, logout) go back to the browser.</li>
+  <li><strong>CSRF.</strong> Keep the CSRF tokens of your forms. JSON requests need a CORS preflight from another site; multipart ones do not, so leave the session cookie <code>SameSite=Lax</code> (the Symfony default) or <code>Strict</code>, never <code>None</code>.</li>
+  <li><strong>No open redirect.</strong> The gateway follows only redirects inside the application; the client refuses any HTTP redirect.</li>
+</ul>
+
+<h2 id="debug">13. Debugging</h2>
+<p>The profiler and the toolbar paths are let through in debug. Each fake request has its own profile: in debug the envelope carries <code>debug.profiler</code>, the link to it, and the client writes it in the console with any failure.</p>
+<pre>ASX: POST /client/save → 500  [{type: 'error', text: '...'}]  http://localhost/_profiler/a1b2c3</pre>
+<p>A block sent by the server but missing from the page writes <code>ASX: block not found "name"</code> in the console.</p>
+
+</article>
+</div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">AsxBundle · <a href="https://github.com/michelphp/asx-bundle">Source on GitHub</a></div>
+</footer>
+
+</body>
+</html>
