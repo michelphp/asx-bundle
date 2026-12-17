@@ -253,12 +253,13 @@ export default class Asx {
 
     /**
      * Replaces the content of each received block (server rendering).
-     * The focused field in a replaced block gets the focus back in the new content (same id, else same name):
-     * typing goes on during a recalculation.
+     * The focused field in a replaced block gets the focus back in the new content (same id, else same name),
+     * with what the user typed meanwhile and the caret: typing goes on during a search or a recalculation.
      */
     static #render(blocks) {
         const active = document.activeElement;
         const selector = active?.id ? `#${CSS.escape(active.id)}` : (active?.name ? `[name="${CSS.escape(active.name)}"]` : null);
+        const typing = Asx.#isTyping(active) ? {value: active.value, start: active.selectionStart, end: active.selectionEnd} : null;
         for (const [name, html] of Object.entries(blocks)) {
             const targets = document.querySelectorAll(`[data-block="${CSS.escape(name)}"]`);
             if (targets.length === 0) {
@@ -267,11 +268,23 @@ export default class Asx {
             targets.forEach((target) => {
                 const focused = selector !== null && target.contains(active);
                 target.innerHTML = html;
-                if (focused) {
-                    target.querySelector(selector)?.focus();
+                if (!focused) {
+                    return;
+                }
+                const field = target.querySelector(selector);
+                field?.focus();
+                if (typing && Asx.#isTyping(field)) {
+                    field.value = typing.value;
+                    field.setSelectionRange(typing.start, typing.end);
                 }
             });
         }
+    }
+
+    // Text field the user types in (not a checkbox, a list or a file)
+    static #isTyping(element) {
+        return element instanceof HTMLTextAreaElement
+            || (element instanceof HTMLInputElement && ['text', 'search', 'email', 'tel', 'url', 'password'].includes(element.type));
     }
 
     /**

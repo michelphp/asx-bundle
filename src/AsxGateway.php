@@ -4,6 +4,11 @@ namespace Michel\AsxBundle;
 
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // Entry point of the application, called by the Kernel for each main request:
 //   GET <path> without body → first page, rendered in full (HTML)
@@ -20,6 +25,9 @@ final class AsxGateway
     public const LAYOUT_ATTRIBUTE = '_asx_layout';
     // Attribute of the fake request: [data-block] present in the client's page
     public const BLOCKS_ATTRIBUTE = '_asx_blocks';
+    // Attribute of a refused request: HTTP exception thrown by AsxExceptionListener, inside Symfony
+    // (error page, profiler and logs of Symfony, as for any other error)
+    public const EXCEPTION_ATTRIBUTE = '_asx_exception';
 
     // Messages shown to the user for the Symfony HTTP errors (the technical detail stays in the profiler)
     public const MESSAGES = [
@@ -64,7 +72,7 @@ final class AsxGateway
             if ($this->debug && preg_match(self::DEBUG_PATHS, $path)) {
                 return $symfony($request);
             }
-            return new Response('', Response::HTTP_NOT_FOUND);
+            return $this->refuse($request, $symfony, new NotFoundHttpException(sprintf('No ASX entry point for "%s".', $path)));
         }
 
         if ($request->isMethod('GET') || ($request->isMethod('POST') && $this->isEmpty($request))) {
@@ -74,7 +82,15 @@ final class AsxGateway
             return $this->dispatch($request, $symfony);
         }
 
-        return new Response('', Response::HTTP_METHOD_NOT_ALLOWED, ['Allow' => 'GET, POST']);
+        return $this->refuse($request, $symfony, new MethodNotAllowedHttpException(['GET', 'POST']));
+    }
+
+    // Refused request: handled by Symfony, which throws the exception (AsxExceptionListener) before the router and the firewall
+    private function refuse(Request $request, \Closure $symfony, HttpExceptionInterface $exception): Response
+    {
+        $request->attributes->set(self::EXCEPTION_ATTRIBUTE, $exception);
+
+        return $symfony($request);
     }
 
     // First page: full rendering
@@ -84,7 +100,7 @@ final class AsxGateway
         [$response, $cookies] = $this->follow($request, $fake, $symfony, false, []);
 
         return $response === null
-            ? new Response('Too many redirects.', Response::HTTP_INTERNAL_SERVER_ERROR)
+            ? $this->refuse($request, $symfony, new HttpException(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.'))
             : $this->withCookies($response, $cookies);
     }
 
@@ -93,7 +109,7 @@ final class AsxGateway
     {
         $envelope = $this->decode($request);
         if ($envelope === null) {
-            return AsxResponse::failure(Response::HTTP_BAD_REQUEST, $this->messages[400]);
+            return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException('Invalid ASX envelope.')));
         }
 
         // State of the client's page: layout and displayed blocks
@@ -103,7 +119,7 @@ final class AsxGateway
         [$response, $cookies] = $this->follow($request, $fake, $symfony, true, $client);
 
         return $response === null
-            ? AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.')
+            ? $this->toEnvelope($this->refuse($request, $symfony, new HttpException(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.')))
             : $this->withCookies($this->toEnvelope($response), $cookies);
     }
 

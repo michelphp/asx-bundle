@@ -56,7 +56,7 @@
   <tbody>
     <tr><td>PHP</td><td>8.1 or later</td></tr>
     <tr><td>Symfony</td><td>5.4, 6 or 7</td></tr>
-    <tr><td>Twig</td><td>2.13 or 3, with TwigBundle</td></tr>
+    <tr><td>Twig</td><td>2.13, 3 or 4, with TwigBundle</td></tr>
     <tr><td>Browser</td><td>ES2022 modules (private class fields, <code>??=</code>)</td></tr>
   </tbody>
 </table>
@@ -142,7 +142,7 @@ Asx.start();</pre>
     <tr><td><code>GET /asx</code>, <code>GET /</code></td><td>First page, full HTML (<code>start_route</code>)</td></tr>
     <tr><td><code>POST /asx</code> with an envelope</td><td>JSON envelope, or the file for a download</td></tr>
     <tr><td><code>/_profiler</code>, <code>/_wdt</code></td><td>Let through, in debug only</td></tr>
-    <tr><td>Any other URL</td><td>404, empty</td></tr>
+    <tr><td>Any other URL</td><td>404, thrown inside Symfony: its error page, profiler and logs</td></tr>
   </tbody>
 </table>
 </div>

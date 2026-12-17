@@ -29,6 +29,7 @@ final class AsxGatewayTest extends TestCase
         $this->testFirstPageIsFullHtml();
         $this->testRootIsTheSameAsThePath();
         $this->testOtherUrlsAnswerNotFound();
+        $this->testOtherMethodsAreNotAllowed();
         $this->testKernelLetsItsOwnPathsThrough();
         $this->testSameLayoutSendsTheRequestedBlocks();
         $this->testOtherLayoutSendsTheWholeLayout();
@@ -73,7 +74,19 @@ final class AsxGatewayTest extends TestCase
     private function testOtherUrlsAnswerNotFound(): void
     {
         $this->assertStrictEquals(404, $this->kernel->handle(Request::create('/asx'))->getStatusCode());
-        $this->assertStrictEquals(404, $this->kernel->handle(Request::create('/detail'))->getStatusCode());
+
+        // Error page of Symfony, not an empty response of the gateway
+        $response = $this->kernel->handle(Request::create('/detail'));
+        $this->assertStrictEquals(404, $response->getStatusCode());
+        $this->assertStringContains($response->getContent(), 'No ASX entry point for');
+    }
+
+    private function testOtherMethodsAreNotAllowed(): void
+    {
+        $response = $this->kernel->handle(Request::create('/app', 'PUT'));
+
+        $this->assertStrictEquals(405, $response->getStatusCode());
+        $this->assertStrictEquals('GET, POST', $response->headers->get('Allow'));
     }
 
     private function testKernelLetsItsOwnPathsThrough(): void

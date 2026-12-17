@@ -2,6 +2,7 @@
 
 namespace Michel\AsxBundle\DependencyInjection;
 
+use Michel\AsxBundle\AsxExceptionListener;
 use Michel\AsxBundle\AsxGateway;
 use Michel\AsxBundle\AsxRenderer;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -25,5 +26,9 @@ final class AsxExtension extends Extension
 
         $container->register(AsxRenderer::class, AsxRenderer::class)
             ->setArguments([new Reference('twig'), new Reference('request_stack'), '%asx.path%']);
+
+        // Before the router (32) and the firewall (8)
+        $container->register(AsxExceptionListener::class, AsxExceptionListener::class)
+            ->addTag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onKernelRequest', 'priority' => 256]);
     }
 }
