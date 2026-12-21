@@ -19,11 +19,12 @@ final class AsxExtension extends Extension
         $container->setParameter('asx.start_route', $config['start_route']);
         $container->setParameter('asx.messages', $config['messages']);
         $container->setParameter('asx.access.ips', $config['access']['ips']);
+        $container->setParameter('asx.entries', $config['entries']);
 
         // Public: the Kernel gets it from the container, before the routing
         $container->register(AsxGateway::class, AsxGateway::class)
             ->setPublic(true)
-            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%']);
+            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%', '%asx.entries%']);
 
         $container->register(AsxRenderer::class, AsxRenderer::class)
             ->setArguments([new Reference('twig'), new Reference('request_stack'), '%asx.path%']);

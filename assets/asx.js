@@ -36,6 +36,9 @@
  *   <form data-route="/client/save" method="post">…</form>
  *   data-params='{"page":2}' : query (GET) or data (other methods)
  *   data-history="none" : out of the browser history (modal, picker), on the link or the form
+ *   data-asx-target="_blank" | "#preview" : file answered "Content-Disposition: inline" shown in a new tab or in the element
+ *     (img, iframe, embed, object) instead of being downloaded ("attachment" is always downloaded)
+ *   <img data-asx-src="/document/12/preview"> : file loaded through the protocol when the element is rendered (no public URL)
  */
 export default class Asx {
 
@@ -50,12 +53,15 @@ export default class Asx {
         network: 'Communication error with the server.',
         redirects: 'Too many redirects.',
     };
-    // Confirmation of data-confirm: (text) => Promise<boolean>; can be replaced by a modal
+    // Confirmation of data-confirm: (text, element, submitter) => Promise<boolean>; can be replaced by a modal.
+    // element: the form (submit) or the clicked element; submitter: the submit button, if any.
     static confirm = (text) => Promise.resolve(window.confirm(text));
 
     // GET navigation in progress, aborted by the next one
     static #navigation = null;
     static #pending = 0;
+    // Blob URL shown by each element (data-asx-src, data-asx-target), freed when replaced
+    static #objectUrls = new WeakMap();
     static #loaderTimer = null;
 
     /**
@@ -67,6 +73,7 @@ export default class Asx {
         document.addEventListener('click', Asx.#onClick);
         document.addEventListener('submit', Asx.#onSubmit);
         window.addEventListener('popstate', Asx.#onPopState);
+        Asx.#loadSources(document);
 
         const route = document.body.dataset.asxRoute;
         const previous = history.state;
@@ -92,8 +99,11 @@ export default class Asx {
      * Submits a form through the protocol.
      */
     static async submit(form, submitter = null) {
+        // Before any await: a tab can only be opened during the click
+        const target = Asx.#target(submitter?.dataset.asxTarget ?? form.dataset.asxTarget);
         const confirmText = submitter?.dataset.confirm ?? form.dataset.confirm;
-        if (confirmText && !(await Asx.confirm(confirmText))) {
+        if (confirmText && !(await Asx.confirm(confirmText, form, submitter))) {
+            Asx.#closeTab(target);
             return null;
         }
 
@@ -102,10 +112,12 @@ export default class Asx {
         const formData = new FormData(form, submitter);
         const fields = Asx.#toObject(formData);
         const files = [...formData].filter(([, value]) => value instanceof File && value.size > 0);
+        // Query string of the action (data-params): kept, the fields win on a GET
+        const params = JSON.parse(submitter?.dataset.params ?? form.dataset.params ?? '{}');
 
         const request = method === 'GET'
-            ? {route, method, query: fields, data: {}}
-            : {route, method, query: {}, data: fields, files};
+            ? {route, method, query: {...params, ...fields}, data: {}}
+            : {route, method, query: params, data: fields, files};
 
         form.setAttribute('aria-busy', 'true');
         if (submitter) {
@@ -114,7 +126,7 @@ export default class Asx {
         }
 
         try {
-            return await Asx.send(request, {form, history: form.dataset.history ?? 'push'});
+            return await Asx.send(request, {form, history: form.dataset.history ?? 'push', target});
         } finally {
             form.removeAttribute('aria-busy');
             if (submitter) {
@@ -128,10 +140,13 @@ export default class Asx {
      * Sends an ASX request and applies the response.
      * request null = start.
      * options.history: push (default), replace or none.
+     * options.data: true = data call (JSON API): the payload is returned as it is,
+     * nothing rendered, no history, no error notification, the navigation in progress is kept.
      */
     static async send(request, options = {}) {
-        const settings = {history: 'push', redirects: 0, form: null, ...options};
-        const isNavigation = request === null || request.method === 'GET';
+        const settings = {history: 'push', redirects: 0, form: null, target: null, data: false, ...options};
+        // A file loaded into a target (data-asx-src, data-asx-target) does not replace the navigation in progress
+        const isNavigation = (request === null || request.method === 'GET') && settings.target === null && !settings.data;
         const controller = new AbortController();
 
         if (isNavigation) {
@@ -159,13 +174,27 @@ export default class Asx {
 
             const type = response.headers.get('Content-Type') ?? '';
             if (!type.includes('application/json')) {
-                await Asx.#download(response);
+                await Asx.#file(response, settings.target);
                 return null;
             }
 
             const payload = await response.json();
             if (payload.v !== Asx.version) {
                 throw new Error(`Unexpected protocol version: ${payload.v}`);
+            }
+
+            // File expected in a target, the server answered with an envelope (refused, not found...): reported, the page stays
+            if (settings.target !== null) {
+                Asx.#closeTab(settings.target);
+                if (payload.status >= 400) {
+                    Asx.#error(payload.status, payload.messages ?? [], payload.debug?.profiler ?? null, request);
+                }
+                return payload;
+            }
+
+            // Data call: the caller reads payload.status and payload.data
+            if (settings.data) {
+                return payload;
             }
 
             return await Asx.#apply(payload, request, settings);
@@ -175,6 +204,7 @@ export default class Asx {
                 return null;
             }
 
+            Asx.#closeTab(settings.target);
             // Transport failure (network, timeout, unreadable response): status 0
             console.error('ASX:', error);
             Asx.#error(0, [{
@@ -268,6 +298,7 @@ export default class Asx {
             targets.forEach((target) => {
                 const focused = selector !== null && target.contains(active);
                 target.innerHTML = html;
+                Asx.#loadSources(target);
                 if (!focused) {
                     return;
                 }
@@ -330,8 +361,11 @@ export default class Asx {
         }
 
         event.preventDefault();
+        // Before any await: a tab can only be opened during the click
+        const target = Asx.#target(element.dataset.asxTarget);
 
-        if (element.dataset.confirm && !(await Asx.confirm(element.dataset.confirm))) {
+        if (element.dataset.confirm && !(await Asx.confirm(element.dataset.confirm, element, null))) {
+            Asx.#closeTab(target);
             return;
         }
 
@@ -340,7 +374,7 @@ export default class Asx {
 
         Asx.send(method === 'GET'
             ? {route: element.dataset.route, method, query: params, data: {}}
-            : {route: element.dataset.route, method, query: {}, data: params}, {history: element.dataset.history ?? 'push'});
+            : {route: element.dataset.route, method, query: {}, data: params}, {history: element.dataset.history ?? 'push', target});
     }
 
     static #onSubmit(event) {
@@ -429,6 +463,73 @@ export default class Asx {
         }
 
         return result;
+    }
+
+    /**
+     * data-asx-target of a link or a form: "_blank" = new tab, opened now (during the click), else a selector
+     * of the element showing the file (img, iframe, embed, object). null without data-asx-target.
+     */
+    static #target(value) {
+        if (!value) {
+            return null;
+        }
+        if (value === '_blank') {
+            const tab = window.open('', '_blank');
+            if (tab) {
+                tab.opener = null;
+            }
+            return tab;
+        }
+
+        return document.querySelector(value);
+    }
+
+    // Tab opened for nothing (cancelled, envelope instead of a file): closed
+    static #closeTab(target) {
+        if (target && !(target instanceof Element)) {
+            target.close();
+        }
+    }
+
+    /**
+     * Elements whose file is loaded through the protocol, without a public URL:
+     *   <img data-asx-src="/document/12/preview" data-params='{"page":1}'>
+     */
+    static #loadSources(root) {
+        root.querySelectorAll('[data-asx-src]').forEach((element) => {
+            const query = element.dataset.params ? JSON.parse(element.dataset.params) : {};
+            Asx.send({route: element.dataset.asxSrc, method: 'GET', query, data: {}}, {history: 'none', target: element});
+        });
+    }
+
+    /**
+     * File received: Content-Disposition "attachment" (or no target) = download;
+     * "inline" with a target = shown in it (new tab, or src of the element).
+     */
+    static async #file(response, target) {
+        const disposition = response.headers.get('Content-Disposition') ?? '';
+        if (target === null || /^\s*attachment/i.test(disposition)) {
+            Asx.#closeTab(target);
+            return Asx.#download(response);
+        }
+
+        const url = URL.createObjectURL(await response.blob());
+        if (!(target instanceof Element)) {
+            target.location.href = url;
+            return;
+        }
+
+        // Blob of the previous file shown in this element: freed
+        const previous = Asx.#objectUrls.get(target);
+        if (previous) {
+            URL.revokeObjectURL(previous);
+        }
+        Asx.#objectUrls.set(target, url);
+        if (target instanceof HTMLObjectElement) {
+            target.data = url;
+        } else {
+            target.src = url;
+        }
     }
 
     static async #download(response) {

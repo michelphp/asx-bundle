@@ -57,6 +57,8 @@ Asx.start();
 asx:
   path: /asx
   start_route: /
+  entries:
+    /admin: /admin
   access:
     ips:
       /admin: '%env(json:ADMIN_IPS)%'
@@ -69,7 +71,26 @@ asx:
 | `path`        | `/asx`  | The only URL of the application (`/` serves the same first page)  |
 | `start_route` | `/`     | Route rendered on the first page                                   |
 | `messages`    | English | Message shown for an HTTP error status, replacing the default one  |
+| `entries`     | none    | Other URLs serving a first page on GET, URL => start route (e.g. `/admin: /admin`) |
 | `access.ips`  | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
+
+### `entries`: key and value
+
+Each entry reads `URL opened by the browser: route rendered as the first page`.
+
+- **Key**: the URL typed or bookmarked (`GET` only). Without an entry, that URL answers 404 like every URL other than `path` and `/`.
+- **Value**: the route the gateway renders behind it, exactly like `start_route` for `/`. After this first page, everything goes through `path`.
+
+Both are often the same, because the entry shows its own page:
+
+```yaml
+entries:
+  /admin: /admin            # GET /admin shows the /admin route
+  /login: /login            # GET /login shows the login page (e.g. after a firewall redirect)
+  /dashboard: /admin/stats  # GET /dashboard opens straight on /admin/stats
+```
+
+The browser keeps the URL it opened; the route only decides what is rendered.
 
 ## What you get
 

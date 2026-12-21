@@ -54,6 +54,7 @@ final class AsxGateway
      * @param string             $startRoute route of the first page
      * @param array<int, string> $messages   messages of the HTTP errors, replacing MESSAGES status by status
      * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
+     * @param array<string, string> $entries other URLs serving a first page (GET only), URL => start route
      */
     public function __construct(
         private readonly string $path,
@@ -61,6 +62,7 @@ final class AsxGateway
         array $messages,
         private readonly bool $debug,
         private readonly array $allowedIps = [],
+        private readonly array $entries = [],
     ) {
         $this->messages = array_replace(self::MESSAGES, $messages);
     }
@@ -71,6 +73,10 @@ final class AsxGateway
     public function handle(Request $request, \Closure $symfony): Response
     {
         $path = $request->getPathInfo();
+        // Other entry (e.g. /admin): its own first page, then the same protocol on path
+        if (isset($this->entries[$path]) && $request->isMethod('GET')) {
+            return $this->start($request, $symfony, $this->entries[$path]);
+        }
         if ($path !== '/' && $path !== $this->path) {
             if ($this->debug && preg_match(self::DEBUG_PATHS, $path)) {
                 return $symfony($request);
@@ -97,9 +103,9 @@ final class AsxGateway
     }
 
     // First page: full rendering
-    private function start(Request $request, \Closure $symfony): Response
+    private function start(Request $request, \Closure $symfony, ?string $route = null): Response
     {
-        $fake = $this->forge($request, $this->startRoute, 'GET', [], [], [], []);
+        $fake = $this->forge($request, $route ?? $this->startRoute, 'GET', [], [], [], []);
         [$response, $cookies] = $this->follow($request, $fake, $symfony, false, []);
 
         return $response === null

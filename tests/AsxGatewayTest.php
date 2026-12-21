@@ -42,6 +42,19 @@ final class AsxGatewayTest extends TestCase
         $this->testFileIsSentAsItIs();
         $this->testRendererOutsideTheGatewayRendersTheFullPage();
         $this->testRestrictedRouteNeedsAnAllowedIp();
+        $this->testEntryServesItsOwnFirstPage();
+    }
+
+    private function testEntryServesItsOwnFirstPage(): void
+    {
+        $response = $this->kernel->handle(Request::create('/second'));
+        $this->assertStrictEquals(200, $response->getStatusCode());
+        $this->assertStringContains($response->getContent(), 'data-asx-route="/detail"');
+        // Then the protocol goes through path
+        $this->assertStringContains($response->getContent(), 'data-asx-path="/app"');
+
+        // GET only: an envelope goes to path
+        $this->assertStrictEquals(404, $this->kernel->handle(Request::create('/second', 'POST', [], [], [], [], '{}'))->getStatusCode());
     }
 
     private function testRestrictedRouteNeedsAnAllowedIp(): void

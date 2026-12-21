@@ -28,6 +28,13 @@ final class Configuration implements ConfigurationInterface
             ->defaultValue('/')
             ->end()
 
+            ->arrayNode('entries')
+            ->info('Other URLs serving a first page on GET, URL => start route (e.g. /admin: /admin). '
+                .'The Kernel must hand them to the gateway; any other method on them answers 404.')
+            ->useAttributeAsKey('url')
+            ->scalarPrototype()->end()
+            ->end()
+
             ->arrayNode('access')
             ->info('Access restrictions of the routes, one key per mode')
             ->addDefaultsIfNotSet()

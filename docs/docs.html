@@ -118,6 +118,8 @@ Asx.start();</pre>
 <span class="k">asx:</span>
   <span class="k">path:</span> <span class="v">/asx</span>
   <span class="k">start_route:</span> <span class="v">/</span>
+  <span class="k">entries:</span>
+    <span class="k">/admin:</span> <span class="v">/admin</span>
   <span class="k">access:</span>
     <span class="k">ips:</span>
       <span class="k">/admin:</span> <span class="v">'%env(json:ADMIN_IPS)%'</span>
@@ -131,11 +133,12 @@ Asx.start();</pre>
     <tr><td><code>path</code></td><td><code>/asx</code></td><td>The only URL of the application. The site root <code>/</code> serves the same first page.</td></tr>
     <tr><td><code>start_route</code></td><td><code>/</code></td><td>Route rendered on the first page. A redirect from it (login...) is followed.</td></tr>
     <tr><td><code>messages</code></td><td>English, see <code>AsxGateway::MESSAGES</code></td><td>Message shown to the user for an HTTP error status, by status. The statuses you give replace the defaults one by one.</td></tr>
+    <tr><td><code>entries</code></td><td>none</td><td>Other URLs that serve a first page on GET, each with its own start route (an admin at <code>/admin</code> next to the application at <code>/</code>). The Kernel hands them to the gateway; the next requests still go through <code>path</code>. Any other method on them answers 404.</td></tr>
     <tr><td><code>access.ips</code></td><td>none</td><td>Route prefixes reserved to some client IPs or CIDR ranges: any other IP gets a 404, as for an unknown URL. Checked for every route the gateway reaches (first page, envelope, followed redirects). The IP is <code>Request::getClientIp()</code>: behind a proxy, set <code>framework.trusted_proxies</code>.</td></tr>
   </tbody>
 </table>
 </div>
-<p>The values are also available as the parameters <code>asx.path</code>, <code>asx.start_route</code>, <code>asx.messages</code> and <code>asx.access.ips</code>.</p>
+<p>The values are also available as the parameters <code>asx.path</code>, <code>asx.start_route</code>, <code>asx.messages</code>, <code>asx.access.ips</code> and <code>asx.entries</code>.</p>
 
 <h2 id="kernel">4. The Kernel</h2>
 <p>The gateway works before the router, so it lives in <code>Kernel::handle()</code>. For each request coming from the browser it builds a <em>fake</em> request for the real route, and runs it as a main request through <code>parent::handle()</code>: the firewall, <code>access_control</code>, listeners and the profiler see a normal request.</p>
