@@ -2,6 +2,7 @@
 
 namespace Michel\AsxBundle;
 
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -52,12 +53,14 @@ final class AsxGateway
      * @param string             $path       the only URL of the application, e.g. /asx (the site root is the same)
      * @param string             $startRoute route of the first page
      * @param array<int, string> $messages   messages of the HTTP errors, replacing MESSAGES status by status
+     * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
      */
     public function __construct(
         private readonly string $path,
         private readonly string $startRoute,
         array $messages,
         private readonly bool $debug,
+        private readonly array $allowedIps = [],
     ) {
         $this->messages = array_replace(self::MESSAGES, $messages);
     }
@@ -131,6 +134,11 @@ final class AsxGateway
         $cookies = [];
 
         for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
+            // Every route reached (start, envelope, redirect) is checked against access.ips
+            if (!$this->isAllowed($request, $fake->getPathInfo())) {
+                return [$this->refuse($request, $symfony, new NotFoundHttpException(sprintf('ASX route "%s" reserved to other IPs (access.ips).', $fake->getPathInfo()))), $cookies];
+            }
+
             $response = $symfony($fake);
 
             // Cookies set on the way (session...): sent with the next requests and to the browser
@@ -273,6 +281,22 @@ final class AsxGateway
             $envelope->withDebug(['profiler' => $source->headers->get('X-Debug-Token-Link')]);
         }
         return $envelope;
+    }
+
+    // Client IP (Request::getClientIp: framework.trusted_proxies) allowed for the route, by prefix of access.ips
+    private function isAllowed(Request $request, string $route): bool
+    {
+        foreach ($this->allowedIps as $prefix => $ips) {
+            $prefix = rtrim($prefix, '/');
+            if ($route === $prefix || str_starts_with($route, $prefix.'/')) {
+                $ip = $request->getClientIp();
+                if ($ip === null || !IpUtils::checkIp($ip, (array) $ips)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function isEmpty(Request $request): bool

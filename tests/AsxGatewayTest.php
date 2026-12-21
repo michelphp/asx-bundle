@@ -41,6 +41,23 @@ final class AsxGatewayTest extends TestCase
         $this->testInvalidEnvelope();
         $this->testFileIsSentAsItIs();
         $this->testRendererOutsideTheGatewayRendersTheFullPage();
+        $this->testRestrictedRouteNeedsAnAllowedIp();
+    }
+
+    private function testRestrictedRouteNeedsAnAllowedIp(): void
+    {
+        $envelope = json_encode(['v' => 1, 'route' => '/private', 'method' => 'GET', 'query' => [], 'data' => [], 'layout' => null, 'blocks' => []]);
+        $send = fn (string $ip): array => json_decode($this->kernel->handle(Request::create('/app', 'POST', [], [], [],
+            ['CONTENT_TYPE' => 'application/json', 'REMOTE_ADDR' => $ip], $envelope))->getContent(), true);
+
+        // Unknown for the other IPs, as any other URL
+        $refused = $send('127.0.0.1');
+        $this->assertStrictEquals(404, $refused['status']);
+        $this->assertStrictEquals('Not here.', $refused['messages'][0]['text']);
+
+        $allowed = $send('10.1.2.3');
+        $this->assertStrictEquals(200, $allowed['status']);
+        $this->assertStrictEquals('/private', $allowed['route']);
     }
 
     private function testServicesAreWired(): void

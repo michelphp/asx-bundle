@@ -57,6 +57,9 @@ Asx.start();
 asx:
   path: /asx
   start_route: /
+  access:
+    ips:
+      /admin: '%env(json:ADMIN_IPS)%'
   messages:
     404: 'Écran introuvable.'
 ```
@@ -66,6 +69,7 @@ asx:
 | `path`        | `/asx`  | The only URL of the application (`/` serves the same first page)  |
 | `start_route` | `/`     | Route rendered on the first page                                   |
 | `messages`    | English | Message shown for an HTTP error status, replacing the default one  |
+| `access.ips`  | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
 
 ## What you get
 
