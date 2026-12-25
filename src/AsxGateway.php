@@ -292,6 +292,8 @@ final class AsxGateway
     // Client IP (Request::getClientIp: framework.trusted_proxies) allowed for the route, by prefix of access.ips
     private function isAllowed(Request $request, string $route): bool
     {
+        // The Symfony router decodes the path: "/%61dmin" is "/admin"
+        $route = rawurldecode($route);
         foreach ($this->allowedIps as $prefix => $ips) {
             $prefix = rtrim($prefix, '/');
             if ($route === $prefix || str_starts_with($route, $prefix.'/')) {

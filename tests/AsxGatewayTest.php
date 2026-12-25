@@ -60,17 +60,22 @@ final class AsxGatewayTest extends TestCase
     private function testRestrictedRouteNeedsAnAllowedIp(): void
     {
         $envelope = json_encode(['v' => 1, 'route' => '/private', 'method' => 'GET', 'query' => [], 'data' => [], 'layout' => null, 'blocks' => []]);
-        $send = fn (string $ip): array => json_decode($this->kernel->handle(Request::create('/app', 'POST', [], [], [],
-            ['CONTENT_TYPE' => 'application/json', 'REMOTE_ADDR' => $ip], $envelope))->getContent(), true);
+        $send = fn (string $ip, string $body): array => json_decode($this->kernel->handle(Request::create('/app', 'POST', [], [], [],
+            ['CONTENT_TYPE' => 'application/json', 'REMOTE_ADDR' => $ip], $body))->getContent(), true);
 
         // Unknown for the other IPs, as any other URL
-        $refused = $send('127.0.0.1');
+        $refused = $send('127.0.0.1', $envelope);
         $this->assertStrictEquals(404, $refused['status']);
         $this->assertStrictEquals('Not here.', $refused['messages'][0]['text']);
 
-        $allowed = $send('10.1.2.3');
+        $allowed = $send('10.1.2.3', $envelope);
         $this->assertStrictEquals(200, $allowed['status']);
         $this->assertStrictEquals('/private', $allowed['route']);
+
+        // Encoded path: decoded by the Symfony router, so also by the IP check
+        $encoded = str_replace('\/private', '\/%70rivate', $envelope);
+        $this->assertStrictEquals(404, $send('203.0.113.9', $encoded)['status']);
+        $this->assertStrictEquals(200, $send('10.1.2.3', $encoded)['status']);
     }
 
     private function testServicesAreWired(): void
