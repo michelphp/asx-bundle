@@ -2,6 +2,7 @@
 
 namespace Michel\AsxBundle\DependencyInjection;
 
+use Michel\AsxBundle\AsxApiGateway;
 use Michel\AsxBundle\AsxExceptionListener;
 use Michel\AsxBundle\AsxGateway;
 use Michel\AsxBundle\AsxRenderer;
@@ -21,10 +22,18 @@ final class AsxExtension extends Extension
         $container->setParameter('asx.access.ips', $config['access']['ips']);
         $container->setParameter('asx.entries', $config['entries']);
 
+        $container->setParameter('asx.api.path', $config['api']['path']);
+        $container->setParameter('asx.api.key', $config['api']['key']);
+        $container->setParameter('asx.api.ips', $config['api']['ips']);
+
+        $container->register(AsxApiGateway::class, AsxApiGateway::class)
+            ->setPublic(true)
+            ->setArguments(['%asx.api.path%', '%asx.api.key%', '%asx.api.ips%']);
+
         // Public: the Kernel gets it from the container, before the routing
         $container->register(AsxGateway::class, AsxGateway::class)
             ->setPublic(true)
-            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%', '%asx.entries%']);
+            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%', '%asx.entries%', new Reference(AsxApiGateway::class)]);
 
         $container->register(AsxRenderer::class, AsxRenderer::class)
             ->setArguments([new Reference('twig'), new Reference('request_stack'), '%asx.path%']);

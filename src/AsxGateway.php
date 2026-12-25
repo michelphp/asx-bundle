@@ -55,6 +55,7 @@ final class AsxGateway
      * @param array<int, string> $messages   messages of the HTTP errors, replacing MESSAGES status by status
      * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
      * @param array<string, string> $entries other URLs serving a first page (GET only), URL => start route
+     * @param AsxApiGateway|null $api its routes are never reached from a screen
      */
     public function __construct(
         private readonly string $path,
@@ -63,6 +64,7 @@ final class AsxGateway
         private readonly bool $debug,
         private readonly array $allowedIps = [],
         private readonly array $entries = [],
+        private readonly ?AsxApiGateway $api = null,
     ) {
         $this->messages = array_replace(self::MESSAGES, $messages);
     }
@@ -140,6 +142,11 @@ final class AsxGateway
         $cookies = [];
 
         for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
+            // The API has its own entry, with its key
+            if ($this->api !== null && $this->api->isApiRoute($fake->getPathInfo())) {
+                return [$this->refuse($request, $symfony, new NotFoundHttpException(sprintf('ASX route "%s" reserved to the API (asx.api).', $fake->getPathInfo()))), $cookies];
+            }
+
             // Every route reached (start, envelope, redirect) is checked against access.ips
             if (!$this->isAllowed($request, $fake->getPathInfo())) {
                 return [$this->refuse($request, $symfony, new NotFoundHttpException(sprintf('ASX route "%s" reserved to other IPs (access.ips).', $fake->getPathInfo()))), $cookies];

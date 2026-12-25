@@ -41,6 +41,7 @@
     <li><a href="#protocol">11. Protocol</a></li>
     <li><a href="#security">12. Security</a></li>
     <li><a href="#debug">13. Debugging</a></li>
+    <li><a href="#api">14. API mode</a></li>
   </ol>
 </nav>
 
@@ -160,7 +161,7 @@ Asx.start();</pre>
     || str_starts_with($request->getPathInfo(), <span class="v">'/webhook/stripe'</span>)) {
     <span class="k">return</span> parent::handle($request, $type, $catch);
 }</pre>
-<p>Those paths are served by Symfony as usual, out of the protocol. Keep your firewall rules on them.</p>
+<p>Those paths are served by Symfony as usual, out of the protocol. Keep your firewall rules on them. For the calls of your other applications, see the <a href="#api">API mode</a>.</p>
 <div class="note"><strong>HTTP cache.</strong> <code>$this->boot()</code> before the gateway skips the <code>http_cache</code> of the framework. Behind ASX, every answer is personal and sent by POST: put a reverse proxy cache on your public paths only.</div>
 
 <h2 id="controllers">5. Controllers</h2>
@@ -331,6 +332,37 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
 <p>The profiler and the toolbar paths are let through in debug. Each fake request has its own profile: in debug the envelope carries <code>debug.profiler</code>, the link to it, and the client writes it in the console with any failure.</p>
 <pre>ASX: POST /client/save → 500  [{type: 'error', text: '...'}]  http://localhost/_profiler/a1b2c3</pre>
 <p>A block sent by the server but missing from the page writes <code>ASX: block not found "name"</code> in the console.</p>
+
+<h2 id="api">14. API mode</h2>
+<p>ASX is made for screens. The calls of other applications have their own entry, off by default: one URL, one key, checked once for every route.</p>
+<pre><span class="c"># config/packages/asx.yaml</span>
+<span class="k">asx:</span>
+  <span class="k">api:</span>
+    <span class="k">path:</span> <span class="v">/api</span>                       <span class="c"># any path you want</span>
+    <span class="k">key:</span> <span class="v">'%env(API_KEY)%'</span>            <span class="c"># empty: nobody enters</span>
+    <span class="k">ips:</span> <span class="v">'%env(API_TRUSTED_IPS)%'</span>    <span class="c"># list, JSON list or comma-separated; empty: every IP</span></pre>
+<pre><span class="c">// src/Kernel.php, before AsxGateway</span>
+$symfony = <span class="k">fn</span> (Request $fake): Response => parent::handle($fake, $type, $catch);
+$api = $this->getContainer()->get(AsxApiGateway::class);
+<span class="k">if</span> ($api->supports($request)) {
+    <span class="k">return</span> $api->handle($request, $symfony);
+}</pre>
+<p>Your controllers stay normal Symfony routes under <code>/api/</code>, only reached through <code>POST /api</code>, with the key in the <code>X-API-Key</code> header:</p>
+<pre>{ "v": 1, "route": "/api/users/12", "method": "PUT", "query": {}, "data": { "active": false } }
+
+{ "v": 1, "status": 200, "data": { "id": 12 }, "error": null }
+{ "v": 1, "status": 404, "data": null, "error": { "code": "not_found", "message": "...", "details": null } }</pre>
+<ul>
+  <li><strong>Data.</strong> The controller receives <code>data</code> as a JSON body: <code>$request->toArray()</code>.</li>
+  <li><strong>Status.</strong> The real HTTP status, unlike the screens. A file is sent as it is.</li>
+  <li><strong>No session.</strong> Neither cookies nor the key reach your controllers; a redirect or an HTML page is an error.</li>
+  <li><strong>Two separate doors.</strong> A screen never reaches an API route, the API never reaches a screen.</li>
+  <li><strong>Kernel.</strong> Remove <code>/api/</code> from the paths it lets through, or the routes stay open beside the gateway.</li>
+  <li><strong>Firewall.</strong> Let <code>^/api/</code> through: the gateway already checked the key and the IP.</li>
+</ul>
+<p>From another application, with <code>symfony/http-client</code>:</p>
+<pre>$client = <span class="k">new</span> AsxApiClient($httpClient, <span class="v">'https://other.app/api'</span>, $key);
+$user = $client->call(<span class="v">'PUT'</span>, <span class="v">'/api/users/12'</span>, data: [<span class="v">'active'</span> => <span class="k">false</span>]);   <span class="c">// AsxApiException if refused</span></pre>
 
 </article>
 </div>

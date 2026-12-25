@@ -73,6 +73,9 @@ asx:
 | `messages`    | English | Message shown for an HTTP error status, replacing the default one  |
 | `entries`     | none    | Other URLs serving a first page on GET, URL => start route (e.g. `/admin: /admin`) |
 | `access.ips`  | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
+| `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below)            |
+| `api.key`     | none    | Key expected from the callers, required with `api.path`            |
+| `api.ips`     | none    | IPs or CIDR allowed to call the API; empty: every IP, the key is still required |
 
 ### `entries`: key and value
 
@@ -92,9 +95,61 @@ entries:
 
 The browser keeps the URL it opened; the route only decides what is rendered.
 
+## API mode (optional)
+
+ASX is made for screens. The calls of other applications have their own entry, off by default: one URL, one key, checked once for every route.
+
+```yaml
+# config/packages/asx.yaml
+asx:
+  api:
+    path: /api                       # any path you want
+    key: '%env(API_KEY)%'            # empty: nobody enters
+    ips: '%env(API_TRUSTED_IPS)%'    # list, JSON list or comma-separated; empty: every IP
+```
+
+```php
+// src/Kernel.php, before AsxGateway
+$symfony = fn (Request $fake): Response => parent::handle($fake, $type, $catch);
+$api = $this->getContainer()->get(AsxApiGateway::class);
+if ($api->supports($request)) {
+    return $api->handle($request, $symfony);
+}
+```
+
+Your controllers stay normal Symfony routes under `<api.path>/`. They are only reached through `POST <api.path>`:
+
+```
+POST /api
+X-API-Key: ...
+{ "v": 1, "route": "/api/users/12", "method": "PUT", "query": {}, "data": { "active": false } }
+
+200  { "v": 1, "status": 200, "data": { "id": 12 }, "error": null }
+404  { "v": 1, "status": 404, "data": null, "error": { "code": "not_found", "message": "...", "details": null } }
+```
+
+| | Screens (`path`) | API (`api.path`) |
+|---|---|---|
+| Access | your firewall, session | key and IP, before Symfony |
+| Cookies | sent both ways | never |
+| `data` | form fields | JSON body: `$request->toArray()` |
+| HTTP status | always 200 | the real one |
+| Redirect | followed | error 500 |
+| Routes reached | all but the API ones | only the ones under `api.path` |
+
+A file (PDF, export...) is sent as it is. Remove `/api/` from the paths your Kernel lets through, or its routes stay open beside the gateway. The firewall still sees each call: let `^/api/` through, the gateway already checked it.
+
+From another application (needs `symfony/http-client`):
+
+```php
+$client = new AsxApiClient($httpClient, 'https://other.app/api', $key);
+$user = $client->call('PUT', '/api/users/12', data: ['active' => false]);   // AsxApiException if refused
+```
+
 ## What you get
 
 - `Michel\AsxBundle\AsxGateway`: the single entry point, called by your Kernel. Every other URL answers 404, the profiler is let through in debug.
+- `Michel\AsxBundle\AsxApiGateway`: the entry of the API mode, `Michel\AsxBundle\AsxApiClient`: its PHP client.
 - `Michel\AsxBundle\AsxRenderer`: `$asx->render($template, $context, $title, $blocks)` renders the full page, or only the blocks the client needs.
 - `Michel\AsxBundle\AsxResponse`: the JSON envelope (`redirect`, `data`, `failure`, `withMessage`, `withErrors`, `withEvent`).
 - `assets/asx.js`: the client, one ES module without dependency.
