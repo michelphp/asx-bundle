@@ -8,10 +8,10 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 // API mode (asx.api): the calls of other applications go through one URL, protected here once for all.
-//   POST <api.path> → body = envelope { v, route, method, query, data }, key in the X-API-Key header
-//   Only the routes under <api.path>/ are reached. Neither cookie, nor session, nor redirect: the API is not a screen.
+//   POST <asx.api.path> → body = envelope { v, route, method, query, data }, key in the X-API-Key header
+//   Only the routes under <asx.api.path>/ are reached. Neither cookie, nor session, nor redirect: the API is not a screen.
 //   Response { v, status, data, error }, with the real HTTP status, or the file for a download.
-// Nothing here is used by the screens (AsxGateway). Without asx.api.path, this mode does not exist.
+// Called by AsxGateway: the Kernel does not change. Without asx.api.path, this mode does not exist.
 final class AsxApiGateway
 {
     public const KEY_HEADER = 'X-API-Key';
@@ -37,15 +37,23 @@ final class AsxApiGateway
      * @param string|null     $path the only URL of the API, e.g. /api; null: no API
      * @param string          $key  key expected from the callers; empty: nobody enters
      * @param string|string[] $ips  IPs or CIDR allowed: list, JSON list or comma-separated; empty: every IP, the key is still required
+     * @param string[]        $direct routes served at their own URL, without envelope nor key: they check the caller themselves
      */
     public function __construct(
         private readonly ?string $path,
         private readonly string $key,
         private readonly array|string $ips,
+        private readonly array $direct = [],
     ) {
     }
 
-    // Called by the Kernel: is this request for the API?
+    // Exact path only: an encoded one is refused
+    public function isDirect(string $path): bool
+    {
+        return $this->path !== null && in_array($path, $this->direct, true);
+    }
+
+    // Is this request for the API?
     public function supports(Request $request): bool
     {
         return $this->path !== null && $request->getPathInfo() === $this->path;

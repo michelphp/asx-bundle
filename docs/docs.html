@@ -117,25 +117,33 @@ Asx.start();</pre>
 <p>Every option has a default: the bundle works without any configuration file.</p>
 <pre><span class="c"># config/packages/asx.yaml</span>
 <span class="k">asx:</span>
-  <span class="k">path:</span> <span class="v">/asx</span>
-  <span class="k">start_route:</span> <span class="v">/</span>
-  <span class="k">entries:</span>
-    <span class="k">/admin:</span> <span class="v">/admin</span>
-  <span class="k">access:</span>
-    <span class="k">ips:</span>
-      <span class="k">/admin:</span> <span class="v">'%env(json:ADMIN_IPS)%'</span>
-  <span class="k">messages:</span>
-    <span class="k">403:</span> <span class="v">'Accès refusé à cet écran.'</span>
-    <span class="k">404:</span> <span class="v">'Écran introuvable.'</span></pre>
+  <span class="c"># Pages, for the browser</span>
+  <span class="k">web:</span>
+    <span class="k">path:</span> <span class="v">/asx</span>
+    <span class="k">start_route:</span> <span class="v">/</span>
+    <span class="k">entries:</span>
+      <span class="k">/admin:</span> <span class="v">/admin</span>
+    <span class="k">access:</span>
+      <span class="k">ips:</span>
+        <span class="k">/admin:</span> <span class="v">'%env(json:ADMIN_IPS)%'</span>
+    <span class="k">messages:</span>
+      <span class="k">403:</span> <span class="v">'Accès refusé à cet écran.'</span>
+      <span class="k">404:</span> <span class="v">'Écran introuvable.'</span>
+  <span class="c"># Calls of other applications, see "API mode"</span>
+  <span class="k">api:</span>
+    <span class="k">path:</span> <span class="v">/api</span>
+    <span class="k">key:</span> <span class="v">'%env(API_KEY)%'</span>
+    <span class="k">ips:</span> <span class="v">'%env(API_TRUSTED_IPS)%'</span></pre>
+<p>Version 2 moved the page options from <code>asx</code> to <code>asx.web</code>. Nothing else changes for them.</p>
 <div class="table-box">
 <table>
   <thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
-    <tr><td><code>path</code></td><td><code>/asx</code></td><td>The only URL of the application. The site root <code>/</code> serves the same first page.</td></tr>
-    <tr><td><code>start_route</code></td><td><code>/</code></td><td>Route rendered on the first page. A redirect from it (login...) is followed.</td></tr>
-    <tr><td><code>messages</code></td><td>English, see <code>AsxGateway::MESSAGES</code></td><td>Message shown to the user for an HTTP error status, by status. The statuses you give replace the defaults one by one.</td></tr>
-    <tr><td><code>entries</code></td><td>none</td><td>Other URLs that serve a first page on GET, each with its own start route (an admin at <code>/admin</code> next to the application at <code>/</code>). The Kernel hands them to the gateway; the next requests still go through <code>path</code>. Any other method on them answers 404.</td></tr>
-    <tr><td><code>access.ips</code></td><td>none</td><td>Route prefixes reserved to some client IPs or CIDR ranges: any other IP gets a 404, as for an unknown URL. Checked for every route the gateway reaches (first page, envelope, followed redirects). The IP is <code>Request::getClientIp()</code>: behind a proxy, set <code>framework.trusted_proxies</code>.</td></tr>
+    <tr><td><code>web.path</code></td><td><code>/asx</code></td><td>The only URL of the application. The site root <code>/</code> serves the same first page.</td></tr>
+    <tr><td><code>web.start_route</code></td><td><code>/</code></td><td>Route rendered on the first page. A redirect from it (login...) is followed.</td></tr>
+    <tr><td><code>web.messages</code></td><td>English, see <code>AsxGateway::MESSAGES</code></td><td>Message shown to the user for an HTTP error status, by status. The statuses you give replace the defaults one by one.</td></tr>
+    <tr><td><code>web.entries</code></td><td>none</td><td>Other URLs that serve a first page on GET, each with its own start route (an admin at <code>/admin</code> next to the application at <code>/</code>). The Kernel hands them to the gateway; the next requests still go through <code>path</code>. Any other method on them answers 404.</td></tr>
+    <tr><td><code>web.access.ips</code></td><td>none</td><td>Route prefixes reserved to some client IPs or CIDR ranges: any other IP gets a 404, as for an unknown URL. Checked for every route the gateway reaches (first page, envelope, followed redirects). The IP is <code>Request::getClientIp()</code>: behind a proxy, set <code>framework.trusted_proxies</code>.</td></tr>
   </tbody>
 </table>
 </div>
@@ -341,12 +349,7 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
     <span class="k">path:</span> <span class="v">/api</span>                       <span class="c"># any path you want</span>
     <span class="k">key:</span> <span class="v">'%env(API_KEY)%'</span>            <span class="c"># empty: nobody enters</span>
     <span class="k">ips:</span> <span class="v">'%env(API_TRUSTED_IPS)%'</span>    <span class="c"># list, JSON list or comma-separated; empty: every IP</span></pre>
-<pre><span class="c">// src/Kernel.php, before AsxGateway</span>
-$symfony = <span class="k">fn</span> (Request $fake): Response => parent::handle($fake, $type, $catch);
-$api = $this->getContainer()->get(AsxApiGateway::class);
-<span class="k">if</span> ($api->supports($request)) {
-    <span class="k">return</span> $api->handle($request, $symfony);
-}</pre>
+<p>Nothing to add in your Kernel: <code>AsxGateway</code> handles both.</p>
 <p>Your controllers stay normal Symfony routes under <code>/api/</code>, only reached through <code>POST /api</code>, with the key in the <code>X-API-Key</code> header:</p>
 <pre>{ "v": 1, "route": "/api/users/12", "method": "PUT", "query": {}, "data": { "active": false } }
 
@@ -357,7 +360,7 @@ $api = $this->getContainer()->get(AsxApiGateway::class);
   <li><strong>Status.</strong> The real HTTP status, unlike the screens. A file is sent as it is.</li>
   <li><strong>No session.</strong> Neither cookies nor the key reach your controllers; a redirect or an HTML page is an error.</li>
   <li><strong>Two separate doors.</strong> A screen never reaches an API route, the API never reaches a screen.</li>
-  <li><strong>Kernel.</strong> Remove <code>/api/</code> from the paths it lets through, or the routes stay open beside the gateway.</li>
+  <li><strong>Direct calls.</strong> Called at its own URL, an API route answers 404, even if your Kernel lets <code>/api/</code> through. <code>api.direct</code> lists the exceptions (<code>[/api/trace]</code>): no envelope, no key, they check their caller themselves.</li>
   <li><strong>Firewall.</strong> Let <code>^/api/</code> through: the gateway already checked the key and the IP.</li>
 </ul>
 <p>From another application, with <code>symfony/http-client</code>:</p>

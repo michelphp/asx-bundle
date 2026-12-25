@@ -26,7 +26,7 @@ final class AsxApiGatewayTest extends TestCase
     {
         $_SERVER['ASX_TEST_KEY'] = $_ENV['ASX_TEST_KEY'] = self::KEY;
         $_SERVER['ASX_TEST_IPS'] = $_ENV['ASX_TEST_IPS'] = '';
-        $this->kernel = new ApiTestKernel('test', false);
+        $this->kernel = new ApiTestKernel('test', true);
     }
 
     protected function tearDown(): void
@@ -40,6 +40,7 @@ final class AsxApiGatewayTest extends TestCase
         $this->testIps();
         $this->testOnlyTheApiRoutesAreReached();
         $this->testScreensNeverReachTheApi();
+        $this->testDirectRoutes();
         $this->testControllerReceivesJsonWithoutCookieNorKey();
         $this->testAnswers();
         $this->testInvalidEnvelope();
@@ -93,6 +94,17 @@ final class AsxApiGatewayTest extends TestCase
         $direct = $this->kernel->handle(Request::create('/service/show', 'GET', [], [], [], ['HTTP_X_API_KEY' => self::KEY]));
         $this->assertStrictEquals(404, $direct->getStatusCode());
         $this->assertStrictEquals(405, $this->kernel->handle(Request::create('/service', 'GET', [], [], [], ['HTTP_X_API_KEY' => self::KEY]))->getStatusCode());
+    }
+
+    // Even let through by the Kernel, an API route needs the gateway, except the ones declared in asx.api.direct
+    private function testDirectRoutes(): void
+    {
+        $status = fn (string $path): int => $this->kernel->handle(Request::create($path, 'POST', [], [], [], [], '{"traces":[]}'))->getStatusCode();
+        $this->assertStrictEquals(201, $status('/service/trace'));
+        $this->assertStrictEquals(201, $status('/hook'));
+        foreach (['/service/created', '/service/tr%61ce', '/%73ervice/created', '/service/trace/x', '/screen'] as $path) {
+            $this->assertStrictEquals(404, $status($path));
+        }
     }
 
     private function testScreensNeverReachTheApi(): void
@@ -166,7 +178,7 @@ final class AsxApiGatewayTest extends TestCase
     private function testConfiguration(): void
     {
         $process = static fn (array $api): array => (new Processor())->processConfiguration(new Configuration(), [['api' => $api]])['api'];
-        $this->assertStrictEquals(['path' => '/internal/api', 'key' => 'k', 'ips' => []], $process(['path' => '/internal/api', 'key' => 'k']));
+        $this->assertEquals(['path' => '/internal/api', 'key' => 'k', 'ips' => [], 'direct' => []], $process(['path' => '/internal/api', 'key' => 'k']));
         foreach ([['path' => 'api', 'key' => 'k'], ['path' => '/api/', 'key' => 'k'], ['path' => '/', 'key' => 'k'], ['path' => '/api'], ['path' => '/api', 'key' => 'k', 'ips' => 1]] as $invalid) {
             try {
                 $process($invalid);

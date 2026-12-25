@@ -13,6 +13,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // Entry point of the application, called by the Kernel for each main request:
 //   GET <path> without body → first page, rendered in full (HTML)
+//   POST <asx.api.path>         → call of another application, see AsxApiGateway
 //   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
 //                             fake request passed to the Symfony router, response converted to an AsxResponse
 // Symfony redirects are always followed on the server: the client receives the final screen.
@@ -74,6 +75,14 @@ final class AsxGateway
      */
     public function handle(Request $request, \Closure $symfony): Response
     {
+        // Calls of other applications: their own rules, nothing to add in the Kernel
+        if ($this->api !== null && $this->api->supports($request)) {
+            return $this->api->handle($request, $symfony);
+        }
+        if ($this->api !== null && $this->api->isDirect($request->getPathInfo())) {
+            return $symfony($request);
+        }
+
         $path = $request->getPathInfo();
         // Other entry (e.g. /admin): its own first page, then the same protocol on path
         if (isset($this->entries[$path]) && $request->isMethod('GET')) {

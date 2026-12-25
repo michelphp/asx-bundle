@@ -2,6 +2,7 @@
 
 namespace Michel\AsxBundle\DependencyInjection;
 
+use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 
@@ -10,9 +11,22 @@ final class Configuration implements ConfigurationInterface
     public function getConfigTreeBuilder(): TreeBuilder
     {
         $treeBuilder = new TreeBuilder('asx');
-        $rootNode = $treeBuilder->getRootNode();
+        $treeBuilder->getRootNode()
+            ->children()
+            ->append($this->web())
+            ->append($this->api())
+            ->end()
+        ;
 
-        $rootNode
+        return $treeBuilder;
+    }
+
+    // For the browser
+    private function web(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('web'))->getRootNode();
+        $node
+            ->addDefaultsIfNotSet()
             ->children()
             ->scalarNode('path')
             ->info('The only URL of the application (the site root is the same)')
@@ -48,8 +62,22 @@ final class Configuration implements ConfigurationInterface
             ->end()
             ->end()
 
-            ->arrayNode('api')
-            ->info('API mode: the calls of other applications, through one URL and one key')
+            ->arrayNode('messages')
+            ->info('Messages shown for the HTTP errors, by status (e.g. 403: "Access denied.")')
+            ->useAttributeAsKey('status')
+            ->scalarPrototype()->end()
+            ->end()
+            ->end()
+        ;
+
+        return $node;
+    }
+
+    // For the other applications
+    private function api(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('api'))->getRootNode();
+        $node
             ->addDefaultsIfNotSet()
             ->children()
             ->scalarNode('path')
@@ -60,10 +88,12 @@ final class Configuration implements ConfigurationInterface
             ->thenInvalid('The API path must start with a slash, without a final one, e.g. /api; got %s.')
             ->end()
             ->end()
+
             ->scalarNode('key')
             ->info('Key expected in the X-API-Key header. Empty: nobody enters')
             ->defaultValue('')
             ->end()
+
             ->variableNode('ips')
             ->info('IPs or CIDR allowed to call the API: list, JSON list or comma-separated. Empty: every IP, the key is still required')
             ->defaultValue([])
@@ -72,21 +102,20 @@ final class Configuration implements ConfigurationInterface
             ->thenInvalid('The API IPs must be a list or a string; got %s.')
             ->end()
             ->end()
+
+            ->arrayNode('direct')
+            ->info('Routes of the API served at their own URL, without envelope nor key (e.g. a caller you do not control). '
+                .'They check the caller themselves')
+            ->scalarPrototype()->end()
             ->end()
+            ->end()
+
             ->validate()
             ->ifTrue(fn ($api) => $api['path'] !== null && $api['key'] === '')
             ->thenInvalid('asx.api.key is required with asx.api.path.')
             ->end()
-            ->end()
-
-            ->arrayNode('messages')
-            ->info('Messages shown for the HTTP errors, by status (e.g. 403: "Access denied.")')
-            ->useAttributeAsKey('status')
-            ->scalarPrototype()->end()
-            ->end()
-            ->end()
         ;
 
-        return $treeBuilder;
+        return $node;
     }
 }
