@@ -27,10 +27,9 @@ final class AsxExtension extends Extension
         $container->setParameter('asx.api.path', $api['path']);
         $container->setParameter('asx.api.key', $api['key']);
         $container->setParameter('asx.api.ips', $api['ips']);
-        $container->setParameter('asx.api.direct', $api['direct']);
 
         $container->register(AsxApiGateway::class, AsxApiGateway::class)
-            ->setArguments(['%asx.api.path%', '%asx.api.key%', '%asx.api.ips%', '%asx.api.direct%']);
+            ->setArguments(['%asx.api.path%', '%asx.api.key%', '%asx.api.ips%']);
 
         // Public: the Kernel gets it from the container, before the routing
         $container->register(AsxGateway::class, AsxGateway::class)
@@ -42,7 +41,6 @@ final class AsxExtension extends Extension
 
         // Before the router (32) and the firewall (8)
         $container->register(AsxExceptionListener::class, AsxExceptionListener::class)
-            ->setArguments([new Reference(AsxApiGateway::class)])
             ->addTag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onKernelRequest', 'priority' => 256]);
     }
 }

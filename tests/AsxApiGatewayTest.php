@@ -40,7 +40,7 @@ final class AsxApiGatewayTest extends TestCase
         $this->testIps();
         $this->testOnlyTheApiRoutesAreReached();
         $this->testScreensNeverReachTheApi();
-        $this->testDirectRoutes();
+        $this->testRouteLetThroughByTheKernel();
         $this->testControllerReceivesJsonWithoutCookieNorKey();
         $this->testAnswers();
         $this->testInvalidEnvelope();
@@ -96,12 +96,11 @@ final class AsxApiGatewayTest extends TestCase
         $this->assertStrictEquals(405, $this->kernel->handle(Request::create('/service', 'GET', [], [], [], ['HTTP_X_API_KEY' => self::KEY]))->getStatusCode());
     }
 
-    // Even let through by the Kernel, an API route needs the gateway, except the ones declared in asx.api.direct
-    private function testDirectRoutes(): void
+    // Called at its own URL, an API route answers 404, except the exact path let through by the Kernel
+    private function testRouteLetThroughByTheKernel(): void
     {
         $status = fn (string $path): int => $this->kernel->handle(Request::create($path, 'POST', [], [], [], [], '{"traces":[]}'))->getStatusCode();
         $this->assertStrictEquals(201, $status('/service/trace'));
-        $this->assertStrictEquals(201, $status('/hook'));
         foreach (['/service/created', '/service/tr%61ce', '/%73ervice/created', '/service/trace/x', '/screen'] as $path) {
             $this->assertStrictEquals(404, $status($path));
         }
@@ -129,7 +128,6 @@ final class AsxApiGatewayTest extends TestCase
         $this->assertStrictEquals([], $data['cookies']);
         $this->assertNull($data['key']);
         $this->assertStrictEquals('10.0.0.5', $data['ip']);
-        $this->assertTrue($data['checked']);
         $this->assertStrictEquals([], $response->headers->getCookies());
     }
 
@@ -178,7 +176,7 @@ final class AsxApiGatewayTest extends TestCase
     private function testConfiguration(): void
     {
         $process = static fn (array $api): array => (new Processor())->processConfiguration(new Configuration(), [['api' => $api]])['api'];
-        $this->assertEquals(['path' => '/internal/api', 'key' => 'k', 'ips' => [], 'direct' => []], $process(['path' => '/internal/api', 'key' => 'k']));
+        $this->assertEquals(['path' => '/internal/api', 'key' => 'k', 'ips' => []], $process(['path' => '/internal/api', 'key' => 'k']));
         foreach ([['path' => 'api', 'key' => 'k'], ['path' => '/api/', 'key' => 'k'], ['path' => '/', 'key' => 'k'], ['path' => '/api'], ['path' => '/api', 'key' => 'k', 'ips' => 1]] as $invalid) {
             try {
                 $process($invalid);

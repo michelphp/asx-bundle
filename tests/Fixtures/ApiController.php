@@ -2,7 +2,6 @@
 
 namespace Test\Michel\AsxBundle\Fixtures;
 
-use Michel\AsxBundle\AsxApiGateway;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -22,7 +21,6 @@ final class ApiController
             'cookies' => $request->cookies->all(),
             'key' => $request->headers->get('X-API-Key'),
             'ip' => $request->getClientIp(),
-            'checked' => $request->attributes->get(AsxApiGateway::ATTRIBUTE),
         ]);
         $response->headers->setCookie(new Cookie('leak', '1'));
 

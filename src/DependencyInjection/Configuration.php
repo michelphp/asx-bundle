@@ -103,11 +103,6 @@ final class Configuration implements ConfigurationInterface
             ->end()
             ->end()
 
-            ->arrayNode('direct')
-            ->info('Routes of the API served at their own URL, without envelope nor key (e.g. a caller you do not control). '
-                .'They check the caller themselves')
-            ->scalarPrototype()->end()
-            ->end()
             ->end()
 
             ->validate()

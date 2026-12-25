@@ -24,8 +24,8 @@ return [
 // src/Kernel.php
 public function handle(Request $request, int $type = self::MAIN_REQUEST, bool $catch = true): Response
 {
-    // Your own paths, served out of the protocol: API, webhooks...
-    if ($type !== self::MAIN_REQUEST || str_starts_with($request->getPathInfo(), '/api/')) {
+    // Your own paths, served out of the protocol: webhooks, links sent by email...
+    if ($type !== self::MAIN_REQUEST || str_starts_with($request->getPathInfo(), '/webhook/')) {
         return parent::handle($request, $type, $catch);
     }
 
@@ -85,7 +85,6 @@ Version 2 moved the page options from `asx` to `asx.web`. Nothing else changes f
 | `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below)            |
 | `api.key`     | none    | Key expected from the callers, required with `api.path`            |
 | `api.ips`     | none    | IPs or CIDR allowed to call the API; empty: every IP, the key is still required |
-| `api.direct`  | none    | API routes served at their own URL, without envelope nor key         |
 
 ### `entries`: key and value
 
@@ -116,7 +115,6 @@ asx:
     path: /api                       # any path you want
     key: '%env(API_KEY)%'            # empty: nobody enters
     ips: '%env(API_TRUSTED_IPS)%'    # list, JSON list or comma-separated; empty: every IP
-    direct: [/api/trace]             # optional: served at its own URL, without envelope nor key
 ```
 
 Nothing to add in your Kernel: `AsxGateway` handles both.
@@ -141,7 +139,7 @@ X-API-Key: ...
 | Redirect | followed | error 500 |
 | Routes reached | all but the API ones | only the ones under `api.path` |
 
-A file (PDF, export...) is sent as it is. Called directly, an API route answers 404, even if your Kernel lets `/api/` through, except the ones in `direct`: these check their caller themselves. The firewall still sees each call: let `^/api/` through, the gateway already checked it.
+A file (PDF, export...) is sent as it is. Called at its own URL, an API route answers 404. Do not let `/api/` through in your Kernel: its routes would answer without the key. For a caller that cannot send the envelope, let its exact path through (`$request->getPathInfo() === '/api/trace'`): that route then checks its caller itself. The firewall still sees each call: let `^/api/` through, the gateway already checked it.
 
 From another application (needs `symfony/http-client`):
 

@@ -165,7 +165,7 @@ Asx.start();</pre>
 <h3>Your own paths</h3>
 <p>The bundle does not decide which paths stay public: your Kernel does, with an <code>if</code> before the gateway. An API, a webhook, a link sent by email, a QR code:</p>
 <pre><span class="k">if</span> ($type !== self::MAIN_REQUEST
-    || str_starts_with($request->getPathInfo(), <span class="v">'/api/'</span>)
+    || str_starts_with($request->getPathInfo(), <span class="v">'/pub/'</span>)
     || str_starts_with($request->getPathInfo(), <span class="v">'/webhook/stripe'</span>)) {
     <span class="k">return</span> parent::handle($request, $type, $catch);
 }</pre>
@@ -360,7 +360,7 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
   <li><strong>Status.</strong> The real HTTP status, unlike the screens. A file is sent as it is.</li>
   <li><strong>No session.</strong> Neither cookies nor the key reach your controllers; a redirect or an HTML page is an error.</li>
   <li><strong>Two separate doors.</strong> A screen never reaches an API route, the API never reaches a screen.</li>
-  <li><strong>Direct calls.</strong> Called at its own URL, an API route answers 404, even if your Kernel lets <code>/api/</code> through. <code>api.direct</code> lists the exceptions (<code>[/api/trace]</code>): no envelope, no key, they check their caller themselves.</li>
+  <li><strong>Direct calls.</strong> Called at its own URL, an API route answers 404. Do not let <code>/api/</code> through in your Kernel: its routes would answer without the key. For a caller that cannot send the envelope, let its exact path through (<code>$request->getPathInfo() === '/api/trace'</code>): that route then checks its caller itself.</li>
   <li><strong>Firewall.</strong> Let <code>^/api/</code> through: the gateway already checked the key and the IP.</li>
 </ul>
 <p>From another application, with <code>symfony/http-client</code>:</p>

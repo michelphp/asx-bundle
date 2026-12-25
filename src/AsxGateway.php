@@ -79,9 +79,6 @@ final class AsxGateway
         if ($this->api !== null && $this->api->supports($request)) {
             return $this->api->handle($request, $symfony);
         }
-        if ($this->api !== null && $this->api->isDirect($request->getPathInfo())) {
-            return $symfony($request);
-        }
 
         $path = $request->getPathInfo();
         // Other entry (e.g. /admin): its own first page, then the same protocol on path

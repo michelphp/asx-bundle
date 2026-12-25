@@ -16,9 +16,6 @@ final class AsxApiGateway
 {
     public const KEY_HEADER = 'X-API-Key';
 
-    // Attribute of the fake request: call already checked (key and IP)
-    public const ATTRIBUTE = '_asx_api';
-
     // Error codes, read by the calling program
     private const CODES = [
         400 => 'bad_request',
@@ -37,20 +34,12 @@ final class AsxApiGateway
      * @param string|null     $path the only URL of the API, e.g. /api; null: no API
      * @param string          $key  key expected from the callers; empty: nobody enters
      * @param string|string[] $ips  IPs or CIDR allowed: list, JSON list or comma-separated; empty: every IP, the key is still required
-     * @param string[]        $direct routes served at their own URL, without envelope nor key: they check the caller themselves
      */
     public function __construct(
         private readonly ?string $path,
         private readonly string $key,
         private readonly array|string $ips,
-        private readonly array $direct = [],
     ) {
-    }
-
-    // Exact path only: an encoded one is refused
-    public function isDirect(string $path): bool
-    {
-        return $this->path !== null && in_array($path, $this->direct, true);
     }
 
     // Is this request for the API?
@@ -165,10 +154,7 @@ final class AsxApiGateway
             $content = json_encode($envelope['data'], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
         }
 
-        $fake = Request::create($uri, $envelope['method'], [], [], [], $server, $content);
-        $fake->attributes->set(self::ATTRIBUTE, true);
-
-        return $fake;
+        return Request::create($uri, $envelope['method'], [], [], [], $server, $content);
     }
 
     private function convert(Response $response): Response
