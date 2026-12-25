@@ -80,7 +80,14 @@ export default class Asx {
 
         // Reload (F5): the start page is served, go back to the screen the user was on
         if (previous?.route && previous.route !== route) {
-            return Asx.send({route: previous.route, method: 'GET', query: previous.query ?? {}, data: {}}, {history: 'replace'});
+            return Asx.send({route: previous.route, method: 'GET', query: previous.query ?? {}, data: {}}, {history: 'replace'})
+                .then((payload) => {
+                    // Screen refused (deleted, forbidden...): forgotten, the start page stays
+                    if (payload?.status >= 400 && !payload.route) {
+                        history.replaceState({route, query: {}}, '', location.pathname);
+                    }
+                    return payload;
+                });
         }
 
         if (route) {

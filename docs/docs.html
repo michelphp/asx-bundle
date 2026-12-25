@@ -175,6 +175,7 @@ Asx.start();</pre>
 <p>On the first page it renders the whole template. Through the gateway it renders only the blocks, and returns an <code>AsxResponse</code>. The context receives <code>asx_path</code>, <code>asx_route</code> and <code>asx_title</code>.</p>
 <h3>Redirects</h3>
 <p>Return a normal <code>RedirectResponse</code> (or <code>$this->redirectToRoute()</code>): the gateway follows it on the server and the client receives the final screen, in one round trip. Up to 5 redirects in a row.</p>
+<p>A screen shown after a POST is asked again with GET after F5 or Back: its route must also answer GET, or the POST must redirect.</p>
 <h3>AsxResponse</h3>
 <p>When the answer is not a screen:</p>
 <div class="table-box">
@@ -255,7 +256,7 @@ Asx.start();</pre>
 <table>
   <thead><tr><th>Method</th><th>Use</th></tr></thead>
   <tbody>
-    <tr><td><code>Asx.start()</code></td><td>Binds the listeners, reads <code>data-asx-path</code>; after F5, reloads the screen the user was on.</td></tr>
+    <tr><td><code>Asx.start()</code></td><td>Binds the listeners, reads <code>data-asx-path</code>; after F5, reloads the screen the user was on. If the server refuses it (deleted, forbidden...), it is forgotten and the start page stays.</td></tr>
     <tr><td><code>Asx.navigate(route, query)</code></td><td>GET navigation from your code.</td></tr>
     <tr><td><code>Asx.submit(form, submitter)</code></td><td>Sends a form from your code.</td></tr>
     <tr><td><code>Asx.send(request, options)</code></td><td>Any request: <code>{route, method, query, data}</code>, <code>options.history</code> = <code>push</code>, <code>replace</code> or <code>none</code>.</td></tr>
