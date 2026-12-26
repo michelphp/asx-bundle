@@ -27,12 +27,12 @@
     "twig/twig": "^2.13 || ^3.0 || ^4.0"
   },
   "require-dev": {
+    "michel/httpclient": "^1.2",
     "michel/unitester": "^1.0",
     "symfony/framework-bundle": "^5.4 || ^6.0 || ^7.0",
-    "symfony/twig-bundle": "^5.4 || ^6.0 || ^7.0",
-    "symfony/http-client": "^5.4 || ^6.0 || ^7.0"
+    "symfony/twig-bundle": "^5.4 || ^6.0 || ^7.0"
   },
   "suggest": {
-    "symfony/http-client": "To call the API of another application with AsxApiClient"
+    "michel/httpclient": "To call the API of another application with AsxApiClient"
   }
 }

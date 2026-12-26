@@ -363,8 +363,8 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
   <li><strong>Direct calls.</strong> Called at its own URL, an API route answers 404. Do not let <code>/api/</code> through in your Kernel: its routes would answer without the key. For a caller that cannot send the envelope, let its exact path through (<code>$request->getPathInfo() === '/api/trace'</code>): that route then checks its caller itself.</li>
   <li><strong>Firewall.</strong> Let <code>^/api/</code> through: the gateway already checked the key and the IP.</li>
 </ul>
-<p>From another application, with <code>symfony/http-client</code>:</p>
-<pre>$client = <span class="k">new</span> AsxApiClient($httpClient, <span class="v">'https://other.app/api'</span>, $key);
+<p>From another application, with <code>michel/httpclient</code>:</p>
+<pre>$client = <span class="k">new</span> AsxApiClient(<span class="v">'https://other.app/api'</span>, $key);
 $user = $client->call(<span class="v">'PUT'</span>, <span class="v">'/api/users/12'</span>, data: [<span class="v">'active'</span> => <span class="k">false</span>]);   <span class="c">// AsxApiException if refused</span></pre>
 
 </article>

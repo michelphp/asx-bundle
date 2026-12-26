@@ -9,11 +9,10 @@ use Michel\AsxBundle\DependencyInjection\Configuration;
 use Michel\UniTester\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
-use Symfony\Component\HttpClient\MockHttpClient;
-use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Test\Michel\AsxBundle\Fixtures\ApiTestKernel;
+use Test\Michel\AsxBundle\Fixtures\ApiTestServer;
 use Test\Michel\AsxBundle\Fixtures\TestKernel;
 
 final class AsxApiGatewayTest extends TestCase
@@ -187,32 +186,46 @@ final class AsxApiGatewayTest extends TestCase
     }
 
     // The client and the gateway together
+    // Real calls: the server runs ApiTestKernel
     private function testClient(): void
     {
-        $http = new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
-            $this->assertStrictEquals(0, $options['max_redirects']);
-            $key = explode(': ', $options['normalized_headers']['x-api-key'][0])[1];
-            $response = $this->kernel->handle(Request::create($url, $method, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_X_API_KEY' => $key], $options['body']));
+        $server = new ApiTestServer();
+        $url = $server->url.'/service';
+        $client = new AsxApiClient($url, self::KEY);
 
-            return new MockResponse($response->getContent(), ['http_code' => $response->getStatusCode(), 'response_headers' => ['content-type' => $response->headers->get('Content-Type')]]);
-        });
-        $client = new AsxApiClient($http, 'https://other.app/service', self::KEY);
-        $this->assertStrictEquals(['page' => '1'], $client->call('GET', '/service/show', ['page' => 1])['query']);
+        $shown = $client->call('PUT', '/service/show', ['page' => 1], ['name' => 'Zoé', 'price' => 10.0, 'tags' => []]);
+        $this->assertStrictEquals('PUT', $shown['method']);
+        $this->assertStrictEquals(['page' => '1'], $shown['query']);
+        $this->assertStrictEquals(['name' => 'Zoé', 'price' => 10.0, 'tags' => []], json_decode($shown['body'], true));
         $this->assertStrictEquals('%PDF', $client->call('GET', '/service/file'));
 
         $refused = $this->refusal($client, '/service/invalid');
-        $this->assertTrue($refused->status === 422 && $refused->errorCode === 'invalid_data' && $refused->details['errors'] === ['name' => 'required']);
-        $this->assertStrictEquals(401, $this->refusal(new AsxApiClient($http, 'https://other.app/service', 'wrong'), '/service/show')->status);
-        $down = new AsxApiClient(new MockHttpClient(new MockResponse('', ['error' => 'down'])), 'https://other.app/service', self::KEY);
-        $this->assertStrictEquals('unreachable', $this->refusal($down, '/service/show')->errorCode);
-        $proxy = new AsxApiClient(new MockHttpClient(new MockResponse('<h1>Bad gateway</h1>', ['http_code' => 502])), 'https://other.app/service', self::KEY);
-        $this->assertStrictEquals('invalid_answer', $this->refusal($proxy, '/service/show')->errorCode);
+        $this->assertStrictEquals(422, $refused->status);
+        $this->assertStrictEquals('invalid_data', $refused->errorCode);
+        $this->assertStrictEquals(['name' => 'required'], $refused->details['errors']);
+        $this->assertStrictEquals(401, $this->refusal(new AsxApiClient($url, 'wrong'), '/service/show')->status);
+
+        // An error page, then a redirect to the API: never followed, the key would leave with it
+        foreach (['/bad-gateway' => 502, '/moved' => 307] as $path => $status) {
+            $refused = $this->refusal(new AsxApiClient($server->url.$path, self::KEY), '/service/show');
+            $this->assertStrictEquals('invalid_answer', $refused->errorCode);
+            $this->assertStrictEquals($status, $refused->status);
+        }
+
+        // Data that JSON cannot hold, then a server that is down
+        $refused = $this->refusal($client, '/service/show', ['name' => "\xFF"]);
+        $this->assertStrictEquals('unreachable', $refused->errorCode);
+        $server->stop();
+        $refused = $this->refusal($client, '/service/show');
+        $this->assertStrictEquals('unreachable', $refused->errorCode);
+        $this->assertStrictEquals(0, $refused->status);
+        $this->assertTrue(!str_contains($refused->getMessage(), self::KEY));
     }
 
-    private function refusal(AsxApiClient $client, string $route): AsxApiException
+    private function refusal(AsxApiClient $client, string $route, array $data = []): AsxApiException
     {
         try {
-            $client->call('GET', $route);
+            $client->call('GET', $route, [], $data);
         } catch (AsxApiException $e) {
             return $e;
         }

@@ -141,10 +141,10 @@ X-API-Key: ...
 
 A file (PDF, export...) is sent as it is. Called at its own URL, an API route answers 404. Do not let `/api/` through in your Kernel: its routes would answer without the key. For a caller that cannot send the envelope, let its exact path through (`$request->getPathInfo() === '/api/trace'`): that route then checks its caller itself. The firewall still sees each call: let `^/api/` through, the gateway already checked it.
 
-From another application (needs `symfony/http-client`):
+From another application (needs `michel/httpclient`):
 
 ```php
-$client = new AsxApiClient($httpClient, 'https://other.app/api', $key);
+$client = new AsxApiClient('https://other.app/api', $key);
 $user = $client->call('PUT', '/api/users/12', data: ['active' => false]);   // AsxApiException if refused
 ```
 

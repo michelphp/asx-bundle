@@ -2,20 +2,30 @@
 
 namespace Michel\AsxBundle;
 
-use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
-use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Michel\HttpClient\HttpClient;
 
-// Calls the API of another application behind ASX (AsxApiGateway). Needs symfony/http-client.
-//   $client = new AsxApiClient($httpClient, 'https://other.app/api', $key);
+// Calls the API of another application behind ASX (AsxApiGateway). Needs michel/httpclient.
+//   $client = new AsxApiClient('https://other.app/api', $key);
 //   $users = $client->call('GET', '/api/users', ['page' => 1]);
 final class AsxApiClient
 {
+    private readonly HttpClient $httpClient;
+
     public function __construct(
-        private readonly HttpClientInterface $http,
         private readonly string $url,
-        private readonly string $key,
-        private readonly int $timeout = 30,
+        string $key,
+        int $timeout = 30,
     ) {
+        $this->httpClient = new HttpClient([
+            'user_agent' => 'AsxApiClient',
+            'timeout' => $timeout,
+            // A redirect would send the key somewhere else
+            'max_redirects' => 0,
+            'headers' => [
+                AsxApiGateway::KEY_HEADER => $key,
+                'Content-Type' => 'application/json',
+            ],
+        ]);
     }
 
     /**
@@ -24,20 +34,19 @@ final class AsxApiClient
      */
     public function call(string $method, string $route, array $query = [], array $data = []): mixed
     {
+        $envelope = ['v' => AsxResponse::VERSION, 'route' => $route, 'method' => $method, 'query' => $query, 'data' => $data];
         try {
-            $response = $this->http->request('POST', $this->url, [
-                'headers' => [AsxApiGateway::KEY_HEADER => $this->key],
-                'json' => ['v' => AsxResponse::VERSION, 'route' => $route, 'method' => $method, 'query' => $query, 'data' => $data],
-                'timeout' => $this->timeout,
-                // A redirect would send the key somewhere else
-                'max_redirects' => 0,
-            ]);
-            $status = $response->getStatusCode();
-            $content = $response->getContent(false);
-            $type = $response->getHeaders(false)['content-type'][0] ?? '';
-        } catch (ExceptionInterface $e) {
+            $body = json_encode($envelope, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+            $response = $this->httpClient->fetch($this->url, ['method' => 'POST', 'body' => $body]);
+        } catch (\JsonException|\LogicException $e) {
             throw new AsxApiException(0, 'unreachable', $e->getMessage(), null, $e);
         }
+
+        $status = $response->getStatusCode();
+        $content = $response->getBody();
+        // The case of the header names depends on the server
+        $headers = array_change_key_case($response->getHeaders());
+        $type = $headers['content-type'] ?? '';
 
         if ($status === 200 && !str_contains($type, 'json') && !str_starts_with($type, 'text/html')) {
             return $content;
