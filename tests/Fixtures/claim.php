@@ -1,10 +1,12 @@
 <?php
 
-// Run by AsxSqliteHandlerTest, several times at once: php claim.php <file> <context> <start time>
+// Run by AsxSqliteHandlerTest, several times at once: php claim.php <file> <context> <start time> <vendor>
 // Prints 1 if this process got the action
 
 use Michel\AsxBundle\AsxSqliteHandler;
 
+require $argv[4].'/autoload.php';
+// The bundle itself: always the sources next to these tests
 require dirname(__DIR__, 2).'/src/AsxActionHandler.php';
 require dirname(__DIR__, 2).'/src/AsxSqliteHandler.php';
 

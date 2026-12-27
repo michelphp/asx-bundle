@@ -2,6 +2,7 @@
 
 namespace Test\Michel\AsxBundle;
 
+use Composer\Autoload\ClassLoader;
 use Michel\AsxBundle\AsxActionHandler;
 use Michel\AsxBundle\AsxSqliteHandler;
 use Michel\UniTester\TestCase;
@@ -40,7 +41,7 @@ final class AsxSqliteHandlerTest extends TestCase
     {
         foreach (['testOptions', 'testNothingIsCreatedBeforeTheFirstUse', 'testSaveAndFind', 'testExpiration', 'testTouchExtendsTheWholeSession',
             'testClaimOnce', 'testUsedActionStaysUsedAfterAnExtension', 'testForgetAndPurge', 'testOwners', 'testOldContextsLeave', 'testOtherDatabaseIsRefused',
-            'testOldFormatIsCreatedAgain', 'testManyProcesses'] as $test) {
+            'testOldFormatIsCreatedAgain', 'testEmptyOrUnfinishedFile', 'testCreatedOnce', 'testManyProcesses'] as $test) {
             $this->reset();
             $this->$test();
         }
@@ -225,12 +226,43 @@ final class AsxSqliteHandlerTest extends TestCase
     private function testOldFormatIsCreatedAgain(): void
     {
         $this->session('a', 'bob', 60);
-        (new \PDO('sqlite:'.$this->path))->exec('PRAGMA user_version = 99');
+        (new \PDO('sqlite:'.$this->path))->exec('ALTER TABLE asx_context RENAME COLUMN used_at TO old; PRAGMA user_version = 99');
 
         $handler = new AsxSqliteHandler(['path' => $this->path]);
-        $this->assertNull($handler->find('a'));
         $handler->save('b', AsxActionHandler::GUEST, '', '', self::ACTIONS, time() + 60);
         $this->assertTrue($handler->find('b') !== null);
+        $this->assertNull($handler->find('a'));
+    }
+
+    private function testEmptyOrUnfinishedFile(): void
+    {
+        // Empty file made by hand, and what a process killed during the creation leaves
+        mkdir(dirname($this->path), 0700, true);
+        touch($this->path);
+        $this->session('a', 'bob', 60);
+        $this->assertTrue($this->handler->find('a') !== null);
+
+        $this->reset();
+        mkdir(dirname($this->path), 0700, true);
+        file_put_contents($this->path.'.new', 'unfinished');
+        $this->session('a', 'bob', 60);
+        $this->assertTrue($this->handler->find('a') !== null);
+        $this->assertTrue(!file_exists($this->path.'.new'));
+    }
+
+    // Once created, the file is opened directly: neither lock nor check
+    private function testCreatedOnce(): void
+    {
+        $this->session('a', 'bob', 60);
+        $this->assertStrictEquals('wal', (new \PDO('sqlite:'.$this->path))->query('PRAGMA journal_mode')->fetchColumn());
+        $locks = glob(dirname($this->path).'/*.lock');
+        $this->assertStrictEquals(1, count($locks));
+        unlink($locks[0]);
+
+        $next = new AsxSqliteHandler(['path' => $this->path]);
+        $this->assertTrue($next->find('a') !== null);
+        $next->touch('a', time() + 120);
+        $this->assertStrictEquals([], glob(dirname($this->path).'/*.lock'));
     }
 
     private function testManyProcesses(): void
@@ -249,10 +281,12 @@ final class AsxSqliteHandlerTest extends TestCase
     // Runs claim.php 8 times at once, returns what each process printed
     private function processes(string $context): array
     {
+        // The dependencies come from the same vendor as in this process
+        $vendor = dirname((new \ReflectionClass(ClassLoader::class))->getFileName(), 2);
         $running = [];
         $start = microtime(true) + 1;
         for ($i = 0; $i < 8; $i++) {
-            $process = proc_open([PHP_BINARY, __DIR__.'/Fixtures/claim.php', $this->path, $context, (string) $start], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $process = proc_open([PHP_BINARY, __DIR__.'/Fixtures/claim.php', $this->path, $context, (string) $start, $vendor], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             $running[] = [$process, $pipes];
         }
 

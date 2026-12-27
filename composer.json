@@ -24,7 +24,8 @@
     "symfony/http-foundation": "^5.4 || ^6.0 || ^7.0",
     "symfony/dependency-injection": "^5.4 || ^6.0 || ^7.0",
     "symfony/config": "^5.4 || ^6.0 || ^7.0",
-    "twig/twig": "^2.13 || ^3.0 || ^4.0"
+    "twig/twig": "^2.13 || ^3.0 || ^4.0",
+    "michel/lock": "^1.0"
   },
   "require-dev": {
     "michel/httpclient": "^1.2",

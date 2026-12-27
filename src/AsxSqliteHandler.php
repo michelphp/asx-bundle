@@ -2,17 +2,21 @@
 
 namespace Michel\AsxBundle;
 
+use Michel\Lock\Handler\FlockHandler;
+use Michel\Lock\Locker;
+
 // Actions stored in one SQLite file, by PDO (extension pdo_sqlite). Options: path.
 // The file and its tables are created at the first use. One server, local disk only.
 final class AsxSqliteHandler implements AsxActionHandler
 {
-    // Format of the tables: when it changes, they are created again and the open links expire
+    // Format of the tables. To change it, also rename a table or a column: the error of SQLite
+    // on the old file is what creates the tables again (the open links then expire)
     private const VERSION = 1;
     // Contexts kept by owner; beyond, the least recently used ones leave
     private const MAX_CONTEXTS = 1000;
     private const TRIMMED = 100;
-    // Error code of SQLite: database locked by another process
-    private const BUSY = 5;
+    // Error code of SQLite: unable to open database file
+    private const CANNOT_OPEN = 14;
 
     private const SCHEMA = <<<'SQL'
         CREATE TABLE asx_owner (
@@ -59,28 +63,28 @@ final class AsxSqliteHandler implements AsxActionHandler
     {
         $json = json_encode($actions, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
-        $this->transaction($this->connect(), function () use ($context, $kind, $fingerprint, $user, $json, $expiresAt, $owner): void {
+        $this->transaction(function () use ($context, $kind, $fingerprint, $user, $json, $expiresAt, $owner): void {
             $now = time();
             if ($kind === self::SESSION) {
                 // An expired session does not come back with its old contexts
-                $this->run('DELETE FROM asx_owner WHERE kind = ? AND fingerprint = ? AND expires_at <= ?', [$kind, $fingerprint, $now]);
-                $found = $this->run('SELECT id FROM asx_owner WHERE kind = ? AND fingerprint = ?', [$kind, $fingerprint]);
+                $this->execute('DELETE FROM asx_owner WHERE kind = ? AND fingerprint = ? AND expires_at <= ?', [$kind, $fingerprint, $now]);
+                $found = $this->execute('SELECT id FROM asx_owner WHERE kind = ? AND fingerprint = ?', [$kind, $fingerprint]);
             } else {
-                $found = $this->run('SELECT id FROM asx_owner WHERE id = ? AND kind = ? AND fingerprint = ? AND expires_at > ?', [$owner, $kind, $fingerprint, $now]);
+                $found = $this->execute('SELECT id FROM asx_owner WHERE id = ? AND kind = ? AND fingerprint = ? AND expires_at > ?', [$owner, $kind, $fingerprint, $now]);
             }
 
             $id = $found->fetchColumn();
             $found->closeCursor();
             if ($id === false) {
-                $this->run('INSERT INTO asx_owner (kind, fingerprint, expires_at) VALUES (?, ?, ?)', [$kind, $fingerprint, $expiresAt]);
-                $id = $this->pdo->lastInsertId();
+                $this->execute('INSERT INTO asx_owner (kind, fingerprint, expires_at) VALUES (?, ?, ?)', [$kind, $fingerprint, $expiresAt]);
+                $id = $this->connect()->lastInsertId();
             } else {
-                $this->run('UPDATE asx_owner SET expires_at = MAX(expires_at, ?) WHERE id = ?', [$expiresAt, $id]);
+                $this->execute('UPDATE asx_owner SET expires_at = MAX(expires_at, ?) WHERE id = ?', [$expiresAt, $id]);
             }
 
-            $this->run('INSERT INTO asx_context (id, owner, user, actions, used_at) VALUES (?, ?, ?, ?, ?)', [$context, $id, $user, $json, $now]);
-            if ((int) $this->run('SELECT COUNT(*) FROM asx_context WHERE owner = ?', [$id])->fetchColumn() > self::MAX_CONTEXTS) {
-                $this->run('DELETE FROM asx_context WHERE rowid IN (SELECT rowid FROM asx_context WHERE owner = ? ORDER BY used_at, rowid LIMIT '.self::TRIMMED.')', [$id]);
+            $this->execute('INSERT INTO asx_context (id, owner, user, actions, used_at) VALUES (?, ?, ?, ?, ?)', [$context, $id, $user, $json, $now]);
+            if ((int) $this->execute('SELECT COUNT(*) FROM asx_context WHERE owner = ?', [$id])->fetchColumn() > self::MAX_CONTEXTS) {
+                $this->execute('DELETE FROM asx_context WHERE rowid IN (SELECT rowid FROM asx_context WHERE owner = ? ORDER BY used_at, rowid LIMIT '.self::TRIMMED.')', [$id]);
             }
         });
     }
@@ -98,10 +102,10 @@ final class AsxSqliteHandler implements AsxActionHandler
 
     public function touch(string $context, int $expiresAt): void
     {
-        $this->transaction($this->connect(), function () use ($context, $expiresAt): void {
+        $this->transaction(function () use ($context, $expiresAt): void {
             $now = time();
-            $this->run('UPDATE asx_context SET used_at = ? WHERE id = ?', [$now, $context]);
-            $this->run('UPDATE asx_owner SET expires_at = MAX(expires_at, ?) WHERE id = (SELECT owner FROM asx_context WHERE id = ?) AND expires_at > ?', [$expiresAt, $context, $now]);
+            $this->execute('UPDATE asx_context SET used_at = ? WHERE id = ?', [$now, $context]);
+            $this->execute('UPDATE asx_owner SET expires_at = MAX(expires_at, ?) WHERE id = (SELECT owner FROM asx_context WHERE id = ?) AND expires_at > ?', [$expiresAt, $context, $now]);
         });
     }
 
@@ -128,7 +132,34 @@ final class AsxSqliteHandler implements AsxActionHandler
         $this->run('DELETE FROM asx_owner WHERE expires_at <= ?', [time()]);
     }
 
+    // One statement, out of a transaction
     private function run(string $sql, array $values = []): \PDOStatement
+    {
+        return $this->withTables(fn () => $this->execute($sql, $values));
+    }
+
+    private function transaction(\Closure $work): void
+    {
+        $this->withTables(fn () => $this->commit($this->connect(), $work));
+    }
+
+    // Nothing is checked beforehand: the tables are created again only when SQLite says they are not the expected ones
+    // (file of another version of the bundle, empty file made by hand)
+    private function withTables(\Closure $work): mixed
+    {
+        try {
+            return $work();
+        } catch (\PDOException $e) {
+            if (!preg_match('~no such (table|column)|has no column~', $e->getMessage())) {
+                throw $e;
+            }
+            $this->alone(fn () => $this->replaceTables($this->connect()));
+
+            return $work();
+        }
+    }
+
+    private function execute(string $sql, array $values): \PDOStatement
     {
         $statement = $this->connect()->prepare($sql);
         foreach (array_values($values) as $i => $value) {
@@ -140,7 +171,7 @@ final class AsxSqliteHandler implements AsxActionHandler
     }
 
     // IMMEDIATE: waits for the other writers now, instead of failing at the first write
-    private function transaction(\PDO $pdo, \Closure $work): void
+    private function commit(\PDO $pdo, \Closure $work): void
     {
         $pdo->exec('BEGIN IMMEDIATE');
         try {
@@ -158,65 +189,102 @@ final class AsxSqliteHandler implements AsxActionHandler
 
     private function connect(): \PDO
     {
-        if ($this->pdo !== null) {
-            return $this->pdo;
-        }
+        // Opened without checking that the file exists: missing, SQLite refuses. Only the very first use creates it
+        return $this->pdo ??= $this->open($this->path) ?? $this->alone(function (): \PDO {
+            // Another process may have created it while this one was waiting
+            if (($pdo = $this->open($this->path)) !== null) {
+                return $pdo;
+            }
+            if (is_file($this->path)) {
+                throw new \RuntimeException(sprintf('"%s" of asx.actions exists but the user of PHP cannot open it.', $this->path));
+            }
+            $this->create();
 
+            return $this->open($this->path) ?? throw new \RuntimeException(sprintf('Cannot open "%s" of asx.actions.', $this->path));
+        });
+    }
+
+    // null: no file, or not allowed to open it
+    private function open(string $path): ?\PDO
+    {
+        // PHP 8.4 moved these constants
+        [$flags, $readWrite] = class_exists(\Pdo\Sqlite::class)
+            ? [\Pdo\Sqlite::ATTR_OPEN_FLAGS, \Pdo\Sqlite::OPEN_READWRITE]
+            : [\PDO::SQLITE_ATTR_OPEN_FLAGS, \PDO::SQLITE_OPEN_READWRITE];
+        try {
+            $pdo = new \PDO('sqlite:'.$path, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, $flags => $readWrite]);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? $e->getCode()) === self::CANNOT_OPEN) {
+                return null;
+            }
+            throw $e;
+        }
+        $pdo->exec('PRAGMA busy_timeout = 5000');
+        $pdo->exec('PRAGMA foreign_keys = ON');
+        $pdo->exec('PRAGMA synchronous = NORMAL');
+
+        return $pdo;
+    }
+
+    // One process at a time creates or changes the tables, the others wait
+    private function alone(\Closure $work): mixed
+    {
         $directory = dirname($this->path);
         if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
             throw new \RuntimeException(sprintf('Cannot create the directory "%s" of asx.actions.', $directory));
         }
-        // Created before SQLite does: readable by the user of PHP only, as the files SQLite adds next to it
-        if (!is_file($this->path) && ($file = @fopen($this->path, 'x')) !== false) {
-            fclose($file);
-            chmod($this->path, 0600);
+        $locker = new Locker(new FlockHandler($directory));
+        $key = 'asx_'.hash('sha256', basename($this->path));
+        if (!$locker->lock($key, true)) {
+            throw new \RuntimeException(sprintf('Cannot lock the directory "%s" of asx.actions.', $directory));
         }
-
-        $pdo = new \PDO('sqlite:'.$this->path, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
-        $pdo->exec('PRAGMA busy_timeout = 5000');
-        $pdo->exec('PRAGMA foreign_keys = ON');
-        if ($this->version($pdo) !== self::VERSION) {
-            $this->create($pdo);
+        try {
+            return $work();
+        } finally {
+            $locker->unlock($key);
         }
-        $pdo->exec('PRAGMA synchronous = NORMAL');
-
-        return $this->pdo = $pdo;
     }
 
-    private function create(\PDO $pdo): void
+    // Prepared aside, then put in place at once: nobody ever opens a file without its tables
+    private function create(): void
     {
-        // Before any change
-        $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")->fetchAll(\PDO::FETCH_COLUMN);
-        if (array_diff($tables, ['asx_owner', 'asx_context', 'asx_used']) !== []) {
-            throw new \LogicException(sprintf('"%s" is the database of something else: asx.actions needs its own file.', $this->path));
-        }
-
-        // Readers do not wait for the writer. Kept in the file, so asked once.
-        // SQLite does not apply busy_timeout here: several processes may create the file at the same time
-        for ($deadline = microtime(true) + 5; ; usleep(10_000)) {
-            try {
-                $pdo->exec('PRAGMA journal_mode = WAL');
-                break;
-            } catch (\PDOException $e) {
-                if (($e->errorInfo[1] ?? null) !== self::BUSY || microtime(true) > $deadline) {
-                    throw $e;
-                }
+        $new = $this->path.'.new';
+        foreach (['', '-wal', '-shm', '-journal'] as $suffix) {
+            // Left by a process killed at this point
+            if (is_file($new.$suffix)) {
+                unlink($new.$suffix);
             }
         }
+        // Before SQLite writes in it: readable by the user of PHP only, as the files SQLite adds next to it
+        touch($new);
+        chmod($new, 0600);
 
-        $this->transaction($pdo, function () use ($pdo): void {
-            // Another process may have created the tables while this one was waiting
-            if ($this->version($pdo) === self::VERSION) {
+        $pdo = $this->open($new);
+        // Readers do not wait for the writer. Kept in the file
+        $pdo->exec('PRAGMA journal_mode = WAL');
+        $this->replaceTables($pdo);
+        // Closed: SQLite puts everything in the file
+        unset($pdo);
+
+        if (!rename($new, $this->path)) {
+            throw new \RuntimeException(sprintf('Cannot create "%s" for asx.actions.', $this->path));
+        }
+    }
+
+    private function replaceTables(\PDO $pdo): void
+    {
+        $this->commit($pdo, function () use ($pdo): void {
+            // Another process may have done it while this one was waiting
+            if ((int) $pdo->query('PRAGMA user_version')->fetchColumn() === self::VERSION) {
                 return;
+            }
+            $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")->fetchAll(\PDO::FETCH_COLUMN);
+            if (array_diff($tables, ['asx_owner', 'asx_context', 'asx_used']) !== []) {
+                throw new \LogicException(sprintf('"%s" is the database of something else: asx.actions needs its own file.', $this->path));
             }
             $pdo->exec('DROP TABLE IF EXISTS asx_used; DROP TABLE IF EXISTS asx_context; DROP TABLE IF EXISTS asx_owner;');
             $pdo->exec(self::SCHEMA);
             $pdo->exec('PRAGMA user_version = '.self::VERSION);
         });
-    }
-
-    private function version(\PDO $pdo): int
-    {
-        return (int) $pdo->query('PRAGMA user_version')->fetchColumn();
     }
 }
