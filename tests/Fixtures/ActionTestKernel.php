@@ -25,7 +25,7 @@ final class ActionTestKernel extends Kernel
         $container->extension('framework', ['secret' => 'test', 'test' => true, 'session' => ['storage_factory_id' => 'session.storage.factory.mock_file']]);
         $container->extension('twig', ['default_path' => __DIR__.'/templates']);
 
-        $container->extension('asx', ['actions' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']]]);
+        $container->extension('asx', ['web' => ['security' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']]]]);
 
         $services = $container->services();
         $services->set(ActionController::class)->autowire()->public()->tag('controller.service_arguments');

@@ -35,7 +35,7 @@
     "symfony/security-bundle": "^5.4 || ^6.0 || ^7.0"
   },
   "suggest": {
-    "ext-pdo_sqlite": "For asx_action(): stores the tokens, with the sqlite handler",
+    "ext-pdo_sqlite": "For asx.web.security: stores the tokens, with the sqlite handler",
     "michel/httpclient": "To call the API of another application with AsxApiClient"
   }
 }

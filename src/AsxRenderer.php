@@ -26,8 +26,8 @@ final class AsxRenderer
     {
         $request = $this->requestStack->getMainRequest();
         $route = $request?->getPathInfo() ?? '/';
-        // Screen reached by a token: shown again (F5, Back) by a token. A refused form shows no new screen
-        if ($this->actions !== null && ($request?->attributes->get(AsxGateway::ACTION_ATTRIBUTE) ?? $request?->attributes->get(AsxGateway::ORIGIN_ATTRIBUTE)) !== null) {
+        // asx.web.security: token that shows this screen again (F5, Back). A refused form shows no new screen
+        if ($this->actions !== null && $request !== null) {
             $isGet = $request->isMethod('GET');
             $route = $isGet || $status < 400 ? $this->actions->create($route, 'GET', $isGet ? $request->query->all() : []) : null;
         }

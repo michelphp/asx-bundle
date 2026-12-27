@@ -2,7 +2,7 @@
 
 namespace Michel\AsxBundle;
 
-// Storage of the actions given to the clients (asx.actions.handler): the real routes stay here, on the server.
+// Storage of the actions given to the clients (asx.web.security): the real routes stay here, on the server.
 //   owner   = who may use the actions: a session, a guest without session, or a caller of the API
 //   context = the actions given by one answer; belongs to one owner
 // Contexts and fingerprints arrive already hashed: a handler never sees a value a client could send.
@@ -14,7 +14,7 @@ interface AsxActionHandler
     public const API = 'api';
 
     /**
-     * @param array<string, mixed> $options asx.actions.options; unknown or invalid: \InvalidArgumentException
+     * @param array<string, mixed> $options asx.web.security.options; unknown or invalid: \InvalidArgumentException
      */
     public function __construct(array $options);
 

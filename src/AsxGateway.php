@@ -17,7 +17,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 //   POST <asx.api.path>         → call of another application, see AsxApiGateway
 //   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
 //                             fake request passed to the Symfony router, response converted to an AsxResponse
-// The route of the envelope is a path, or a token of asx_action(): the route, method and parameters stored for it are then used.
+// asx.web.security ($actions): the route of the envelope must be a token of asx_action(). The route, method and parameters
+// stored for it are used, and a path is refused.
 // Symfony redirects inside the application are followed on the server: the client receives the final screen.
 // A redirect to another site is given to the client, which opens it.
 // Any other URL answers 404, except the profiler in debug. The paths served outside the protocol
@@ -50,7 +51,7 @@ final class AsxGateway
         503 => 'Service temporarily unavailable.',
     ];
 
-    // Same, for a request sent with a token
+    // Same, with asx.web.security
     private const TOKEN_MESSAGES = [
         409 => 'Action already done, or no longer possible.',
         410 => 'This page has expired, please open it again.',
@@ -71,7 +72,7 @@ final class AsxGateway
      * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
      * @param array<string, string> $entries other URLs serving a first page (GET only), URL => start route
      * @param AsxApiGateway|null $api its routes are never reached from a screen
-     * @param AsxActions|null $actions reads the tokens; null: only paths are accepted
+     * @param AsxActions|null $actions asx.web.security: reads the tokens, the paths are refused; null: off, only paths are accepted
      */
     public function __construct(
         private readonly string $path,
@@ -83,7 +84,7 @@ final class AsxGateway
         private readonly ?AsxApiGateway $api = null,
         private readonly ?AsxActions $actions = null,
     ) {
-        $this->messages = array_replace(self::MESSAGES, $messages);
+        $this->messages = array_replace(self::MESSAGES, $actions === null ? [] : self::TOKEN_MESSAGES, $messages);
     }
 
     /**
@@ -144,12 +145,14 @@ final class AsxGateway
         if ($envelope === null) {
             return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException('Invalid ASX envelope.')));
         }
-        // Path: goes on as it is. Token: replaced by what was stored for it
         $action = null;
-        if (preg_match(AsxActions::PATTERN, $envelope['route'])) {
+        if ($this->actions !== null) {
+            if (!preg_match(AsxActions::PATTERN, $envelope['route'])) {
+                return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException(sprintf('Route "%s" refused by asx.web.security: write it with asx_action().', $envelope['route']))));
+            }
             $action = $this->actions->find($envelope['route']);
             if ($action === null) {
-                return $this->toEnvelope($this->refuse($request, $symfony, new GoneHttpException('Unknown or expired ASX token.')), true);
+                return $this->toEnvelope($this->refuse($request, $symfony, new GoneHttpException('Unknown or expired ASX token.')));
             }
             $envelope = $this->applyAction($action, $envelope);
         }
@@ -163,7 +166,7 @@ final class AsxGateway
 
         return $response === null
             ? $this->toEnvelope($this->refuse($request, $symfony, new HttpException(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.')))
-            : $this->withCookies($this->toEnvelope($response, $action !== null), $cookies);
+            : $this->withCookies($this->toEnvelope($response), $cookies);
     }
 
     // Route, method and parameters of the server; the client only adds its own values
@@ -292,7 +295,7 @@ final class AsxGateway
     }
 
     // Any Symfony response brought back to the protocol (except files, sent as they are)
-    private function toEnvelope(Response $response, bool $isToken = false): Response
+    private function toEnvelope(Response $response): Response
     {
         if ($response instanceof AsxResponse) {
             return $this->withDebugInfo($response, $response);
@@ -311,7 +314,7 @@ final class AsxGateway
             $envelope = AsxResponse::data(json_decode((string) $response->getContent(), true), $response->getStatusCode());
         } elseif ($response->getStatusCode() >= 400) {
             $status = $response->getStatusCode();
-            $envelope = AsxResponse::failure($status, $this->messages[$status] ?? ($isToken ? self::TOKEN_MESSAGES[$status] ?? null : null) ?? 'Error '.$status.'.');
+            $envelope = AsxResponse::failure($status, $this->messages[$status] ?? 'Error '.$status.'.');
         } elseif ($type === '' || str_starts_with($type, 'text/html')) {
             $envelope = AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Response out of the ASX protocol.');
         } else {

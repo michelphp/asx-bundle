@@ -13,7 +13,6 @@ final class Configuration implements ConfigurationInterface
         $treeBuilder = new TreeBuilder('asx');
         $treeBuilder->getRootNode()
             ->children()
-            ->append($this->actions())
             ->append($this->web())
             ->append($this->api())
             ->end()
@@ -22,12 +21,13 @@ final class Configuration implements ConfigurationInterface
         return $treeBuilder;
     }
 
-    // Tokens given by asx_action(): used only by the applications that call it
-    private function actions(): ArrayNodeDefinition
+    // security: true, or its options
+    private function security(): ArrayNodeDefinition
     {
-        $node = (new TreeBuilder('actions'))->getRootNode();
+        $node = (new TreeBuilder('security'))->getRootNode();
         $node
-            ->addDefaultsIfNotSet()
+            ->info('Only the tokens given by asx_action() are accepted from the browser: a route in clear is refused')
+            ->canBeEnabled()
             ->children()
             ->scalarNode('handler')
             ->info('Where the actions are stored: sqlite, or a class that implements AsxActionHandler')
@@ -74,6 +74,8 @@ final class Configuration implements ConfigurationInterface
             ->thenInvalid('The path must start with a slash, without query string, e.g. /asx; got %s.')
             ->end()
             ->end()
+
+            ->append($this->security())
 
             ->scalarNode('start_route')
             ->info('Route of the first page')

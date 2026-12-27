@@ -34,6 +34,7 @@ final class AsxActionsTest extends TestCase
         $this->testSubRequestSharesTheContext();
         $this->testNothingAfterTheEnd();
         $this->testAttributes();
+        $this->testAttributesWithoutSecurity();
         $this->testRenderer();
         $this->testFunctionsAreRegistered();
     }
@@ -119,24 +120,40 @@ final class AsxActionsTest extends TestCase
         }
     }
 
+    private function testAttributesWithoutSecurity(): void
+    {
+        $expected = [
+            "asx_action('/client/12')" => 'data-route="/client/12"',
+            "asx_action('/client/12', 'post')" => 'data-route="/client/12" data-method="POST"',
+            "asx_action('/client', 'GET', {page: 2})" => 'data-route="/client" data-params="{&quot;page&quot;:2}"',
+            "asx_action('/cart', 'POST', {id: 12}, {once: false})" => 'data-route="/cart" data-method="POST" data-params="{&quot;id&quot;:12}"',
+            "asx_form('/save', 'POST')" => 'data-route="/save" data-method="POST"',
+            "asx_form('/search')" => 'data-route="/search" data-method="GET"',
+            "asx_src('/doc/1', {page: 1})" => 'data-asx-src="/doc/1" data-params="{&quot;page&quot;:1}"',
+            // Nothing leaves the attribute
+            "asx_action('/\"><script>', 'GET', {a: '\"\\'><b>'})" => 'data-route="/&quot;&gt;&lt;script&gt;" data-params="{&quot;a&quot;:&quot;\&quot;&#039;&gt;&lt;b&gt;&quot;}"',
+        ];
+        foreach ($expected as $call => $html) {
+            $this->assertStrictEquals($html, $this->html(new AsxActions(new RequestStack(), null), $call));
+        }
+    }
+
     private function testRenderer(): void
     {
-        // Path: the screen gives its path, nothing is stored
+        // Security off: the screen gives its path
         $request = Request::create('/client');
         $request->attributes->set(AsxGateway::ATTRIBUTE, true);
         $actions = $this->actions($request);
         $twig = $this->twig($actions, ['page' => '{% block asx_layout %}app{% endblock %}{% block layout %}{% endblock %}']);
-        $this->assertStrictEquals('/client', (new AsxRenderer($twig, $this->stack, '/asx', $actions))->render('page')->getEnvelope()['route']);
-        $this->assertNull($actions->take($request));
+        $this->assertStrictEquals('/client', (new AsxRenderer($twig, $this->stack, '/asx'))->render('page')->getEnvelope()['route']);
 
-        // Token
+        // On: a token
         // [method, status, query of the request, route given to show the screen again]
         foreach ([['GET', 200, ['page' => '2'], ['/client', 'GET', ['page' => '2'], [], false]],
             ['POST', 200, ['page' => '2'], ['/client', 'GET', [], [], false]],
             ['POST', 422, [], null]] as [$method, $status, $query, $expected]) {
             $request = Request::create('/client?'.http_build_query($query), $method);
             $request->attributes->set(AsxGateway::ATTRIBUTE, true);
-            $request->attributes->set($method === 'GET' ? AsxGateway::ACTION_ATTRIBUTE : AsxGateway::ORIGIN_ATTRIBUTE, ['kind' => 'session']);
             $actions = $this->actions($request);
             $twig = $this->twig($actions, ['page' => '{% block asx_layout %}app{% endblock %}{% block layout %}[{{ asx_route }}]{% endblock %}']);
 
@@ -158,8 +175,7 @@ final class AsxActionsTest extends TestCase
         $kernel = new TestKernel('test', true);
         $kernel->boot();
         $twig = $kernel->getContainer()->get('test.service_container')->get('twig');
-        $kernel->getContainer()->get('test.service_container')->get('request_stack')->push(Request::create('/'));
-        $this->assertTrue(preg_match('~^<a data-route="'.self::TOKEN.'\.0">$~D', $twig->createTemplate("<a {{ asx_action('/client/12') }}>")->render()) === 1);
+        $this->assertStrictEquals('<a data-route="/client/12">', $twig->createTemplate("<a {{ asx_action('/client/12') }}>")->render());
         $kernel->shutdown();
     }
 

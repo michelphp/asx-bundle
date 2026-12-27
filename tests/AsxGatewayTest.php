@@ -26,6 +26,7 @@ final class AsxGatewayTest extends TestCase
     protected function execute(): void
     {
         $this->testServicesAreWired();
+        $this->testTokenIsRefusedWithoutSecurity();
         $this->testFirstPageIsFullHtml();
         $this->testRootIsTheSameAsThePath();
         $this->testOtherUrlsAnswerNotFound();
@@ -77,6 +78,12 @@ final class AsxGatewayTest extends TestCase
         $encoded = str_replace('\/private', '\/%70rivate', $envelope);
         $this->assertStrictEquals(404, $send('203.0.113.9', $encoded)['status']);
         $this->assertStrictEquals(200, $send('10.1.2.3', $encoded)['status']);
+    }
+
+    private function testTokenIsRefusedWithoutSecurity(): void
+    {
+        $response = $this->kernel->handle(Request::create('/app', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode(['v' => 1, 'route' => str_repeat('A', 22).'.0'])));
+        $this->assertStrictEquals(400, json_decode($response->getContent(), true)['status']);
     }
 
     private function testServicesAreWired(): void

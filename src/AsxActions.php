@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 //   $actions->create('/client/12')             link
 //   $actions->create('/client/12', 'DELETE')   runs only once
 // All the actions of one answer share one random context; they are stored together at the end of the request.
-// A route written by hand (data-route="/client/12") does not come here and works without any storage.
+// asx.web.security off: gives the route back, nothing is stored.
 final class AsxActions
 {
     // What create() gives: context and number
@@ -23,12 +23,17 @@ final class AsxActions
     private const ATTRIBUTE = '_asx_actions';
 
     /**
-     * @param \Closure(): AsxActionHandler $handler created only for a token: an application without any needs no storage
+     * @param (\Closure(): AsxActionHandler)|null $handler null: asx.web.security off
      */
     public function __construct(
         private readonly RequestStack $requestStack,
-        private readonly \Closure $handler,
+        private readonly ?\Closure $handler,
     ) {
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->handler !== null;
     }
 
     /**
@@ -44,6 +49,10 @@ final class AsxActions
         }
         if (!in_array($method, self::METHODS, true)) {
             throw new \InvalidArgumentException(sprintf('Invalid method "%s" for the ASX route "%s".', $method, $route));
+        }
+
+        if (!$this->isEnabled()) {
+            return $route;
         }
 
         // Main request: a controller embedded in the page shares its context

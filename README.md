@@ -66,13 +66,7 @@ asx:
         /admin: '%env(json:ADMIN_IPS)%'
     messages:
       404: 'Écran introuvable.'
-  # Storage of asx_action(), see "Hidden routes"
-  actions:
-    handler: sqlite
-    options:
-      path: '%kernel.project_dir%/var/asxcontext.db'
-    lifetime: 7200
-    guest_lifetime: 900
+    security: true    # see "Security", off by default
   # Calls of other applications, see "API mode"
   api:
     path: /api
@@ -89,10 +83,11 @@ Version 2 moved the page options from `asx` to `asx.web`. Nothing else changes f
 | `web.messages` | English | Message shown for an HTTP error status, replacing the default one  |
 | `web.entries` | none    | Other URLs serving a first page on GET, URL => start route (e.g. `/admin: /admin`) |
 | `web.access.ips` | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
-| `actions.handler` | `sqlite` | Storage of `asx_action()`: `sqlite`, or your class implementing `AsxActionHandler` |
-| `actions.options` | `path: var/asxcontext.db` | Options of the handler |
-| `actions.lifetime` | `7200` | Seconds without activity before the tokens of a session expire |
-| `actions.guest_lifetime` | `900` | Same, for a visitor who arrives without session, until the first action |
+| `web.security` | `false` | Only the tokens given by `asx_action()` are accepted, a route in clear is refused (see below) |
+| `web.security.handler` | `sqlite` | Storage of the tokens: `sqlite`, or your class implementing `AsxActionHandler` |
+| `web.security.options` | `path: var/asxcontext.db` | Options of the handler |
+| `web.security.lifetime` | `7200` | Seconds without activity before the tokens of a session expire |
+| `web.security.guest_lifetime` | `900` | Same, for a visitor who arrives without session, until the first action |
 | `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below)            |
 | `api.key`     | none    | Key expected from the callers, required with `api.path`            |
 | `api.ips`     | none    | IPs or CIDR allowed to call the API; empty: every IP, the key is still required |
@@ -115,9 +110,18 @@ entries:
 
 The browser keeps the URL it opened; the route only decides what is rendered.
 
-## Hidden routes (optional)
+## Security (optional)
 
-`data-route="/client/12"` shows the route in the HTML. With `asx_action()`, the page holds a token instead; the route, the method and the parameters stay on the server, in SQLite:
+By default, the browser sends the route it wants: `data-route="/client/12"` can be changed to `/client/13`. With `security`, it can only send what the server gave it:
+
+```yaml
+# config/packages/asx.yaml
+asx:
+  web:
+    security: true
+```
+
+Write every route with these functions. The page then holds a token; the route, the method and the parameters stay on the server, in SQLite:
 
 ```twig
 <a {{ asx_action('/client/12') }}>Client 12</a>
@@ -133,12 +137,15 @@ The browser keeps the URL it opened; the route only decides what is rendered.
 
 In PHP: `AsxResponse::redirect($actions->create('/client/12'))`, with the service `Michel\AsxBundle\AsxActions`.
 
+- A route in clear is refused (400), whether it exists or not: your controller is not called.
 - A token only works in the session it was given to (410 otherwise), until `lifetime` without activity.
 - A `GET` can be repeated. The other methods run once (409 the second time), except with `{once: false}`. After a 4xx (invalid form), it can be sent again.
 - The parameters given to the function cannot be changed by the browser.
-- Nothing to switch on: without any `asx_action()`, nothing is stored. The `sqlite` handler needs `pdo_sqlite`, and a local disk (one server).
+- The `sqlite` handler needs `pdo_sqlite`, and a local disk (one server).
 
-**It is up to you to write every route this way.** A route in clear is still accepted: `asx_action()` hides a route, it does not forbid it. Someone who guesses `/client/13` can send it, so keep checking the rights in your controllers and your firewall.
+With `security` off, the same functions write the route in clear and store nothing: convert your templates first, then switch it on. `data-route="/..."`, `AsxResponse::page('/...')`, `AsxResponse::redirect('/...')` and `Asx.navigate('/...')` left in clear are refused; the log and the profiler name the route.
+
+It does not replace the rights: a link shown to the wrong person works, and an id in a form field can be changed. Keep your checks in the controllers and the firewall.
 
 ## API mode (optional)
 

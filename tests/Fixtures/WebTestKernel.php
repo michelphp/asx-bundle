@@ -53,8 +53,7 @@ final class WebTestKernel extends Kernel
             'access_control' => [['path' => '^/missions', 'roles' => 'ROLE_USER']],
         ]);
         $container->extension('asx', [
-            'actions' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']],
-            'web' => ['start_route' => '/', 'access' => ['ips' => ['/private' => ['10.0.0.0/8']]]],
+            'web' => ['security' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']], 'start_route' => '/', 'access' => ['ips' => ['/private' => ['10.0.0.0/8']]]],
             'api' => ['path' => '/api', 'key' => 'secret'],
         ]);
 

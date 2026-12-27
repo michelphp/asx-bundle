@@ -43,7 +43,8 @@ final class TestKernel extends Kernel
     {
         $container->extension('framework', ['secret' => 'test', 'test' => true]);
         $container->extension('twig', ['default_path' => __DIR__.'/templates']);
-        $container->extension('asx', ['web' => ['path' => '/app', 'start_route' => '/', 'messages' => [404 => 'Not here.'],
+        // security off: Symfony refuses to build a container with an env variable that nothing uses
+        $container->extension('asx', ['web' => ['security' => ['enabled' => false, 'options' => ['path' => '%env(ASX_UNUSED_DATABASE)%']], 'path' => '/app', 'start_route' => '/', 'messages' => [404 => 'Not here.'],
             'access' => ['ips' => ['/private' => ['10.0.0.0/8']]],
             'entries' => ['/second' => '/detail', '/sso' => '/sso']]]);
         $container->services()

@@ -50,11 +50,14 @@ final class AsxSqliteHandler implements AsxActionHandler
 
     public function __construct(array $options)
     {
+        if (!extension_loaded('pdo_sqlite')) {
+            throw new \LogicException('The sqlite handler of asx.web.security needs the PHP extension pdo_sqlite.');
+        }
         if (($unknown = array_diff(array_keys($options), ['path'])) !== []) {
-            throw new \InvalidArgumentException(sprintf('Unknown option "%s" for the sqlite handler of asx.actions, expected: path.', implode('", "', $unknown)));
+            throw new \InvalidArgumentException(sprintf('Unknown option "%s" for the sqlite handler of asx.web.security, expected: path.', implode('", "', $unknown)));
         }
         if (!is_string($options['path'] ?? null) || $options['path'] === '') {
-            throw new \InvalidArgumentException('The sqlite handler of asx.actions needs the option "path", the path of its file.');
+            throw new \InvalidArgumentException('The sqlite handler of asx.web.security needs the option "path", the path of its file.');
         }
         $this->path = $options['path'];
     }
@@ -167,7 +170,7 @@ final class AsxSqliteHandler implements AsxActionHandler
             }
         } catch (\PDOException $e) {
             if ($this->isError($e, self::READ_ONLY)) {
-                throw new \RuntimeException(sprintf('The user of PHP cannot write in "%s" of asx.actions.', $this->path), 0, $e);
+                throw new \RuntimeException(sprintf('The user of PHP cannot write in "%s" of asx.web.security.', $this->path), 0, $e);
             }
             throw $e;
         }
@@ -235,20 +238,17 @@ final class AsxSqliteHandler implements AsxActionHandler
                 return $pdo;
             }
             if (is_file($this->path)) {
-                throw new \RuntimeException(sprintf('"%s" of asx.actions exists but the user of PHP cannot open it.', $this->path));
+                throw new \RuntimeException(sprintf('"%s" of asx.web.security exists but the user of PHP cannot open it.', $this->path));
             }
             $this->create();
 
-            return $this->open($this->path) ?? throw new \RuntimeException(sprintf('Cannot open "%s" of asx.actions.', $this->path));
+            return $this->open($this->path) ?? throw new \RuntimeException(sprintf('Cannot open "%s" of asx.web.security.', $this->path));
         });
     }
 
     // null: no file, or not allowed to open it
     private function open(string $path): ?\PDO
     {
-        if (!extension_loaded('pdo_sqlite')) {
-            throw new \LogicException('asx_action() needs the PHP extension pdo_sqlite (sqlite handler of asx.actions).');
-        }
         // PHP 8.4 moved these constants
         [$flags, $readWrite] = class_exists(\Pdo\Sqlite::class)
             ? [\Pdo\Sqlite::ATTR_OPEN_FLAGS, \Pdo\Sqlite::OPEN_READWRITE]
@@ -273,12 +273,12 @@ final class AsxSqliteHandler implements AsxActionHandler
     {
         $directory = dirname($this->path);
         if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
-            throw new \RuntimeException(sprintf('Cannot create the directory "%s" of asx.actions.', $directory));
+            throw new \RuntimeException(sprintf('Cannot create the directory "%s" of asx.web.security.', $directory));
         }
         $locker = new Locker(new FlockHandler($directory));
         $key = 'asx_'.hash('sha256', basename($this->path));
         if (!$locker->lock($key, true)) {
-            throw new \RuntimeException(sprintf('Cannot lock the directory "%s" of asx.actions.', $directory));
+            throw new \RuntimeException(sprintf('Cannot lock the directory "%s" of asx.web.security.', $directory));
         }
         try {
             return $work();
@@ -308,7 +308,7 @@ final class AsxSqliteHandler implements AsxActionHandler
         unset($pdo);
 
         if (!rename($new, $this->path)) {
-            throw new \RuntimeException(sprintf('Cannot create "%s" for asx.actions.', $this->path));
+            throw new \RuntimeException(sprintf('Cannot create "%s" for asx.web.security.', $this->path));
         }
     }
 
@@ -321,7 +321,7 @@ final class AsxSqliteHandler implements AsxActionHandler
             }
             $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")->fetchAll(\PDO::FETCH_COLUMN);
             if (array_diff($tables, ['asx_owner', 'asx_context', 'asx_used']) !== []) {
-                throw new \LogicException(sprintf('"%s" is the database of something else: asx.actions needs its own file.', $this->path));
+                throw new \LogicException(sprintf('"%s" is the database of something else: asx.web.security needs its own file.', $this->path));
             }
             $pdo->exec('DROP TABLE IF EXISTS asx_used; DROP TABLE IF EXISTS asx_context; DROP TABLE IF EXISTS asx_owner;');
             $pdo->exec(self::SCHEMA);

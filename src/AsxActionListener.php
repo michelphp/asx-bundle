@@ -13,7 +13,7 @@ use Symfony\Component\HttpKernel\Exception\GoneHttpException;
 // The check is the last thing before the controller: the firewall, the listeners and the attributes of the application
 // see a normal request and keep the first word. What they refuse or answer themselves is not a used action.
 // The session is the one of Symfony, wherever the application stores it.
-// Does nothing for a request without token whose answer gives none.
+// Registered only with asx.web.security.
 final class AsxActionListener
 {
     // After every other listener of kernel.controller_arguments

@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Test\Michel\AsxBundle\Fixtures\WebController;
 use Test\Michel\AsxBundle\Fixtures\WebTestKernel;
 
-// asx_action() from the browser to the controller: gateway, firewall of Symfony, sessions
+// asx.web.security from the browser to the controller: gateway, firewall of Symfony, sessions
 final class AsxWebActionsTest extends TestCase
 {
     private string $directory;
@@ -40,7 +40,7 @@ final class AsxWebActionsTest extends TestCase
 
     protected function execute(): void
     {
-        foreach (['testNoRouteOfAnActionReachesTheClient', 'testPathStillWorks', 'testInvalidToken', 'testUnknownExpiredOrOtherSession', 'testLoginAndLogoutOfSymfony', 'testAccessControlOfSymfony',
+        foreach (['testNoRouteReachesTheClient', 'testOnlyATokenIsAccepted', 'testUnknownExpiredOrOtherSession', 'testLoginAndLogoutOfSymfony', 'testAccessControlOfSymfony',
             'testOnce', 'testFieldsOfAForm', 'testParametersOfTheServer', 'testMethodOfTheServer', 'testRedirects', 'testFiles', 'testOtherRestrictionsStillApply'] as $test) {
             $this->cookies = [];
             WebController::$ran = [];
@@ -48,20 +48,21 @@ final class AsxWebActionsTest extends TestCase
         }
     }
 
-    private function testNoRouteOfAnActionReachesTheClient(): void
+    private function testNoRouteReachesTheClient(): void
     {
         $page = $this->start();
         $missions = $this->login();
         $texts = [$page, json_encode($missions, JSON_UNESCAPED_SLASHES),
             json_encode($this->send($this->link($missions, 'save'), ['method' => 'POST', 'data' => ['name' => '']]), JSON_UNESCAPED_SLASHES)];
         foreach ($texts as $text) {
-            foreach (['/missions/save', '/missions/export', '/logout', '/private', 'data-params'] as $hidden) {
+            foreach (['/missions', '/login', '/logout', '/private', 'data-params'] as $hidden) {
                 $this->assertTrue(!str_contains($text, $hidden));
             }
         }
 
         // The page knows how to show itself again
-        $this->assertStringContains($page, 'data-asx-route="/"');
+        preg_match('~data-asx-route="([^"]+)"~', $page, $found);
+        $this->assertStrictEquals('home', $this->send($found[1])['title']);
         $this->assertTrue(preg_match(AsxActions::PATTERN, $missions['route']) === 1);
         $this->assertStrictEquals(1, $missions['v']);
         $this->assertStrictEquals('missions', $this->send($missions['route'])['title']);
@@ -70,29 +71,15 @@ final class AsxWebActionsTest extends TestCase
         $this->assertStrictEquals([422, null], [$refused['status'], $refused['route']]);
     }
 
-    // Route written by hand: as before, with or without tokens in the page
-    private function testPathStillWorks(): void
-    {
-        $this->login();
-        $page = $this->send('/missions', ['query' => ['page' => 3]]);
-        $this->assertStrictEquals([200, '/missions'], [$page['status'], $page['route']]);
-        $this->assertStrictEquals('POST', $this->send('/missions/show', ['method' => 'POST'])['data']['method']);
-        // Its method and its values are the ones of the client, and it can be sent again
-        foreach ([1, 2] as $id) {
-            $this->assertStrictEquals(['id' => $id], $this->send('/missions/show', ['method' => 'POST', 'data' => ['id' => $id]])['data']['data']);
-        }
-        $saved = $this->send('/missions/save', ['method' => 'POST', 'data' => ['name' => 'a']]);
-        $this->assertStrictEquals(['missions', '/missions'], [$saved['title'], $saved['route']]);
-        $this->assertStrictEquals(404, $this->send('/unknown')['status']);
-    }
-
-    private function testInvalidToken(): void
+    private function testOnlyATokenIsAccepted(): void
     {
         $show = $this->link($this->login(), 'show');
         WebController::$ran = [];
-        foreach ([$show."\n", ' '.$show, $show.'/', $show.'.1', [$show], 'missions', strstr($show, '.', true), null] as $route) {
+        // Route in clear, never displayed, displayed or unknown: one answer for all
+        foreach (['/admin', '/missions/show', '/unknown', '/', '/asx', $show."\n", ' '.$show, $show.'/', $show.'.1', [$show], 'missions', strstr($show, '.', true), null] as $route) {
             $this->assertStrictEquals(400, $this->post(['v' => 1, 'route' => $route])['status']);
         }
+        $this->assertStrictEquals($this->post(['v' => 1, 'route' => '/unknown', 'method' => 'POST']), $this->post(['v' => 1, 'route' => '/admin', 'method' => 'POST']));
         $this->assertStrictEquals([], WebController::$ran);
     }
 
