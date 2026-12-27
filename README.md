@@ -136,7 +136,7 @@ X-API-Key: ...
 | Cookies | sent both ways | never |
 | `data` | form fields | JSON body: `$request->toArray()` |
 | HTTP status | always 200 | the real one |
-| Redirect | followed | error 500 |
+| Redirect | followed; another site is opened by the browser | error 500 |
 | Routes reached | all but the API ones | only the ones under `api.path` |
 
 A file (PDF, export...) is sent as it is. Called at its own URL, an API route answers 404. Do not let `/api/` through in your Kernel: its routes would answer without the key. For a caller that cannot send the envelope, let its exact path through (`$request->getPathInfo() === '/api/trace'`): that route then checks its caller itself. The firewall still sees each call: let `^/api/` through, the gateway already checked it.

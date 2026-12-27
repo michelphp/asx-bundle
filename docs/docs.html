@@ -184,6 +184,7 @@ Asx.start();</pre>
 <p>On the first page it renders the whole template. Through the gateway it renders only the blocks, and returns an <code>AsxResponse</code>. The context receives <code>asx_path</code>, <code>asx_route</code> and <code>asx_title</code>.</p>
 <h3>Redirects</h3>
 <p>Return a normal <code>RedirectResponse</code> (or <code>$this->redirectToRoute()</code>): the gateway follows it on the server and the client receives the final screen, in one round trip. Up to 5 redirects in a row.</p>
+<p>A redirect to another site (SSO, payment...) works too: the browser leaves the application for that address.</p>
 <p>A screen shown after a POST is asked again with GET after F5 or Back: its route must also answer GET, or the POST must redirect.</p>
 <h3>AsxResponse</h3>
 <p>When the answer is not a screen:</p>
@@ -333,7 +334,7 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
   <li><strong>Your firewall still decides.</strong> Each fake request goes through the firewall and <code>access_control</code> like a normal one. The gateway is not an authorization layer: keep your rules and voters.</li>
   <li><strong>Same session.</strong> The fake request carries the cookies, headers and IP of the browser. Cookies set on the way (login, logout) go back to the browser.</li>
   <li><strong>CSRF.</strong> Keep the CSRF tokens of your forms. JSON requests need a CORS preflight from another site; multipart ones do not, so leave the session cookie <code>SameSite=Lax</code> (the Symfony default) or <code>Strict</code>, never <code>None</code>.</li>
-  <li><strong>No open redirect.</strong> The gateway follows only redirects inside the application; the client refuses any HTTP redirect.</li>
+  <li><strong>Redirects.</strong> The gateway runs only redirects to its own host; another site is opened by the browser, never run as a route. As in any Symfony application, check an address given by the user before you redirect to it.</li>
 </ul>
 
 <h2 id="debug">13. Debugging</h2>

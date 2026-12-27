@@ -16,7 +16,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 //   POST <asx.api.path>         → call of another application, see AsxApiGateway
 //   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
 //                             fake request passed to the Symfony router, response converted to an AsxResponse
-// Symfony redirects are always followed on the server: the client receives the final screen.
+// Symfony redirects inside the application are followed on the server: the client receives the final screen.
+// A redirect to another site is given to the client, which opens it.
 // Any other URL answers 404, except the profiler in debug. The paths served outside the protocol
 // (API, webhooks...) are let through by the Kernel, before it calls the gateway.
 final class AsxGateway
@@ -165,7 +166,7 @@ final class AsxGateway
                 $cookies[$cookie->getName()] = $cookie;
             }
 
-            $target = $response->isRedirection() ? $this->target($response) : null;
+            $target = $response->isRedirection() ? $this->target($request, $response) : null;
             if ($target === null) {
                 return [$response, $cookies];
             }
@@ -252,8 +253,12 @@ final class AsxGateway
 
         // Internal redirects were already followed (follow): only redirects out of the application remain
         $type = (string) $response->headers->get('Content-Type');
+        $location = (string) $response->headers->get('Location');
 
-        if ($response->isRedirection()) {
+        if ($response->isRedirection() && preg_match('~^(https?:)?//~i', $location)) {
+            // Other site: opened by the client (http and https only: "javascript:" would run in the page)
+            $envelope = new AsxResponse(['redirect' => ['url' => $location]]);
+        } elseif ($response->isRedirection()) {
             $envelope = AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Redirect out of the application.');
         } elseif (str_contains($type, 'json')) {
             $envelope = AsxResponse::data(json_decode((string) $response->getContent(), true), $response->getStatusCode());
@@ -271,12 +276,23 @@ final class AsxGateway
     }
 
     // Target of a Symfony redirect: [route, query], null if out of the application
-    private function target(Response $response): ?array
+    private function target(Request $request, Response $response): ?array
     {
         $location = (string) $response->headers->get('Location');
         $parts = parse_url($location);
-        if ($location === '' || $parts === false || isset($parts['scheme']) && !isset($parts['path'])) {
+        if ($location === '' || $parts === false) {
             return null;
+        }
+        if (isset($parts['scheme']) || isset($parts['host'])) {
+            // Absolute URL: followed only on the host of the request (a path of another site may exist here too)
+            $scheme = strtolower($parts['scheme'] ?? $request->getScheme());
+            $host = strtolower($parts['host'] ?? '');
+            if (isset($parts['port']) && $parts['port'] !== (['http' => 80, 'https' => 443][$scheme] ?? null)) {
+                $host .= ':'.$parts['port'];
+            }
+            if ($host !== $request->getHttpHost()) {
+                return null;
+            }
         }
 
         $query = [];

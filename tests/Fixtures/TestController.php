@@ -35,6 +35,18 @@ final class TestController
         return new RedirectResponse('/detail');
     }
 
+    // Redirect to the address asked by the test
+    public function go(Request $request): Response
+    {
+        return new RedirectResponse($request->query->get('to'));
+    }
+
+    // Login of another site: its path is also a route of this application
+    public function sso(): Response
+    {
+        return new RedirectResponse('https://sso.example/detail?x=1');
+    }
+
     public function export(): Response
     {
         return new Response("a;b\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="export.csv"']);

@@ -35,6 +35,7 @@ final class AsxGatewayTest extends TestCase
         $this->testOtherLayoutSendsTheWholeLayout();
         $this->testMissingBlockSendsMain();
         $this->testRedirectIsFollowedOnTheServer();
+        $this->testRedirectToAnotherHostIsNotFollowed();
         $this->testFormErrors();
         $this->testConfiguredMessage();
         $this->testDefaultMessage();
@@ -164,6 +165,38 @@ final class AsxGatewayTest extends TestCase
         $this->assertStrictEquals(200, $envelope['status']);
         $this->assertStrictEquals('/detail', $envelope['route']);
         $this->assertNull($envelope['redirect']);
+    }
+
+    private function testRedirectToAnotherHostIsNotFollowed(): void
+    {
+        $go = fn (string $to): array => $this->send(['route' => '/go', 'query' => ['to' => $to]]);
+
+        // Other site: opened by the client. "/detail" exists here too, never run in its place
+        foreach (['https://sso.example/detail', '//sso.example/detail?a=1&b[]=2#top', 'http://localhost.sso.example/detail', 'http://localhost:8080/detail'] as $to) {
+            $envelope = $go($to);
+            $this->assertStrictEquals(200, $envelope['status']);
+            $this->assertStrictEquals(['url' => $to], $envelope['redirect']);
+            $this->assertNull($envelope['route']);
+        }
+
+        // Neither http nor https: it would run in the page
+        foreach (['javascript:alert(1)', 'mailto:detail'] as $to) {
+            $envelope = $go($to);
+            $this->assertStrictEquals(500, $envelope['status']);
+            $this->assertNull($envelope['redirect']);
+        }
+
+        // Same host, absolute (Symfony firewall) or not: followed
+        foreach (['/detail', 'http://localhost/detail', 'http://LOCALHOST:80/detail', 'https://localhost/detail', '//localhost/detail'] as $to) {
+            $envelope = $go($to);
+            $this->assertStrictEquals(200, $envelope['status']);
+            $this->assertStrictEquals('/detail', $envelope['route']);
+        }
+
+        // First page: the browser goes to the other site by itself
+        $response = $this->kernel->handle(Request::create('/sso'));
+        $this->assertStrictEquals(302, $response->getStatusCode());
+        $this->assertStrictEquals('https://sso.example/detail?x=1', $response->headers->get('Location'));
     }
 
     private function testFormErrors(): void

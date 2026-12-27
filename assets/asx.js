@@ -18,7 +18,7 @@
  *     title: "Client 12",                  // title of the tab
  *     layout: "app",                       // layout displayed (body data-asx-layout)
  *     blocks: { main: "<html>" },          // innerHTML of [data-block="main"]
- *     redirect: { route, method, query, data } | null, // internal redirect, replayed here
+ *     redirect: { route, method, query, data } | null, // internal redirect, replayed here; { url } = other site, opened by the browser
  *     messages: [{ type: "success|error|warning|info", text }],
  *     errors: { "client[name]": ["message"] }, // form errors ("" = global)
  *     data: {},                            // raw data (JS components)
@@ -192,6 +192,11 @@ export default class Asx {
 
             // File expected in a target, the server answered with an envelope (refused, not found...): reported, the page stays
             if (settings.target !== null) {
+                // Other site: opened in the tab already open for the answer
+                if (payload.redirect?.url && !(settings.target instanceof Element)) {
+                    settings.target.location.href = payload.redirect.url;
+                    return payload;
+                }
                 Asx.#closeTab(settings.target);
                 if (payload.status >= 400) {
                     Asx.#error(payload.status, payload.messages ?? [], payload.debug?.profiler ?? null, request);
@@ -240,6 +245,12 @@ export default class Asx {
             Asx.#error(payload.status, payload.messages ?? [], payload.debug?.profiler ?? null, request);
         } else {
             Asx.#notify(payload.messages ?? []);
+        }
+
+        // Redirect to another site (SSO, payment...): the browser leaves the application
+        if (payload.redirect?.url) {
+            window.location.assign(payload.redirect.url);
+            return payload;
         }
 
         if (payload.redirect) {

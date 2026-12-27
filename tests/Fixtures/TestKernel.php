@@ -45,7 +45,7 @@ final class TestKernel extends Kernel
         $container->extension('twig', ['default_path' => __DIR__.'/templates']);
         $container->extension('asx', ['web' => ['path' => '/app', 'start_route' => '/', 'messages' => [404 => 'Not here.'],
             'access' => ['ips' => ['/private' => ['10.0.0.0/8']]],
-            'entries' => ['/second' => '/detail']]]);
+            'entries' => ['/second' => '/detail', '/sso' => '/sso']]]);
         $container->services()
             ->set(TestController::class)
             ->autowire()
@@ -59,6 +59,8 @@ final class TestKernel extends Kernel
         $routes->add('detail', '/detail')->controller([TestController::class, 'detail']);
         $routes->add('save', '/save')->controller([TestController::class, 'save'])->methods(['POST']);
         $routes->add('private', '/private')->controller([TestController::class, 'home']);
+        $routes->add('go', '/go')->controller([TestController::class, 'go']);
+        $routes->add('sso', '/sso')->controller([TestController::class, 'sso']);
         $routes->add('export', '/export')->controller([TestController::class, 'export']);
         $routes->add('ping', '/api/ping')->controller([TestController::class, 'ping']);
     }
