@@ -17,6 +17,10 @@ final class AsxSqliteHandler implements AsxActionHandler
     private const TRIMMED = 100;
     // Error code of SQLite: unable to open database file
     private const CANNOT_OPEN = 14;
+    // Same: attempt to write a readonly database
+    private const READ_ONLY = 8;
+    // Same: database is locked
+    private const BUSY = 5;
 
     private const SCHEMA = <<<'SQL'
         CREATE TABLE asx_owner (
@@ -30,7 +34,6 @@ final class AsxSqliteHandler implements AsxActionHandler
         CREATE TABLE asx_context (
             id TEXT PRIMARY KEY,
             owner INTEGER NOT NULL REFERENCES asx_owner (id) ON DELETE CASCADE,
-            user TEXT NOT NULL,
             actions TEXT NOT NULL,
             used_at INTEGER NOT NULL
         );
@@ -47,9 +50,6 @@ final class AsxSqliteHandler implements AsxActionHandler
 
     public function __construct(array $options)
     {
-        if (!extension_loaded('pdo_sqlite')) {
-            throw new \LogicException('The sqlite handler of asx.actions needs the PHP extension pdo_sqlite.');
-        }
         if (($unknown = array_diff(array_keys($options), ['path'])) !== []) {
             throw new \InvalidArgumentException(sprintf('Unknown option "%s" for the sqlite handler of asx.actions, expected: path.', implode('", "', $unknown)));
         }
@@ -59,11 +59,11 @@ final class AsxSqliteHandler implements AsxActionHandler
         $this->path = $options['path'];
     }
 
-    public function save(string $context, string $kind, string $fingerprint, string $user, array $actions, int $expiresAt, ?int $owner = null): void
+    public function save(string $context, string $kind, string $fingerprint, array $actions, int $expiresAt, ?int $owner = null): void
     {
         $json = json_encode($actions, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
-        $this->transaction(function () use ($context, $kind, $fingerprint, $user, $json, $expiresAt, $owner): void {
+        $this->transaction(function () use ($context, $kind, $fingerprint, $json, $expiresAt, $owner): void {
             $now = time();
             if ($kind === self::SESSION) {
                 // An expired session does not come back with its old contexts
@@ -82,7 +82,7 @@ final class AsxSqliteHandler implements AsxActionHandler
                 $this->execute('UPDATE asx_owner SET expires_at = MAX(expires_at, ?) WHERE id = ?', [$expiresAt, $id]);
             }
 
-            $this->execute('INSERT INTO asx_context (id, owner, user, actions, used_at) VALUES (?, ?, ?, ?, ?)', [$context, $id, $user, $json, $now]);
+            $this->execute('INSERT INTO asx_context (id, owner, actions, used_at) VALUES (?, ?, ?, ?)', [$context, $id, $json, $now]);
             if ((int) $this->execute('SELECT COUNT(*) FROM asx_context WHERE owner = ?', [$id])->fetchColumn() > self::MAX_CONTEXTS) {
                 $this->execute('DELETE FROM asx_context WHERE rowid IN (SELECT rowid FROM asx_context WHERE owner = ? ORDER BY used_at, rowid LIMIT '.self::TRIMMED.')', [$id]);
             }
@@ -91,7 +91,7 @@ final class AsxSqliteHandler implements AsxActionHandler
 
     public function find(string $context): ?array
     {
-        $row = $this->run('SELECT o.id AS owner, o.kind, o.fingerprint, c.user, c.actions FROM asx_context c JOIN asx_owner o ON o.id = c.owner
+        $row = $this->run('SELECT o.id AS owner, o.kind, o.fingerprint, c.actions FROM asx_context c JOIN asx_owner o ON o.id = c.owner
             WHERE c.id = ? AND o.expires_at > ?', [$context, time()])->fetch(\PDO::FETCH_ASSOC);
         if ($row === false) {
             return null;
@@ -148,15 +148,54 @@ final class AsxSqliteHandler implements AsxActionHandler
     private function withTables(\Closure $work): mixed
     {
         try {
-            return $work();
-        } catch (\PDOException $e) {
-            if (!preg_match('~no such (table|column)|has no column~', $e->getMessage())) {
-                throw $e;
-            }
-            $this->alone(fn () => $this->replaceTables($this->connect()));
+            try {
+                return $work();
+            } catch (\PDOException $e) {
+                if (!preg_match('~no such (table|column)|has no column~', $e->getMessage())) {
+                    throw $e;
+                }
+                $this->alone(function (): void {
+                    $pdo = $this->connect();
+                    // Empty file (touch): no other process has put the tables yet
+                    if ((int) $pdo->query('PRAGMA page_count')->fetchColumn() === 0) {
+                        $this->useWal($pdo);
+                    }
+                    $this->replaceTables($pdo);
+                });
 
-            return $work();
+                return $work();
+            }
+        } catch (\PDOException $e) {
+            if ($this->isError($e, self::READ_ONLY)) {
+                throw new \RuntimeException(sprintf('The user of PHP cannot write in "%s" of asx.actions.', $this->path), 0, $e);
+            }
+            throw $e;
         }
+    }
+
+    // Readers do not wait for the writer. Kept in the file.
+    // SQLite does not wait by itself here: the processes that have just found no table let the file go at once
+    private function useWal(\PDO $pdo): void
+    {
+        $end = microtime(true) + 5;
+        while (true) {
+            try {
+                $pdo->exec('PRAGMA journal_mode = WAL');
+
+                return;
+            } catch (\PDOException $e) {
+                if (!$this->isError($e, self::BUSY) || microtime(true) > $end) {
+                    throw $e;
+                }
+                usleep(5000);
+            }
+        }
+    }
+
+    // The low byte: the rest is a detail of the same error
+    private function isError(\PDOException $e, int $code): bool
+    {
+        return ((int) ($e->errorInfo[1] ?? $e->getCode()) & 0xFF) === $code;
     }
 
     private function execute(string $sql, array $values): \PDOStatement
@@ -207,6 +246,9 @@ final class AsxSqliteHandler implements AsxActionHandler
     // null: no file, or not allowed to open it
     private function open(string $path): ?\PDO
     {
+        if (!extension_loaded('pdo_sqlite')) {
+            throw new \LogicException('asx_action() needs the PHP extension pdo_sqlite (sqlite handler of asx.actions).');
+        }
         // PHP 8.4 moved these constants
         [$flags, $readWrite] = class_exists(\Pdo\Sqlite::class)
             ? [\Pdo\Sqlite::ATTR_OPEN_FLAGS, \Pdo\Sqlite::OPEN_READWRITE]
@@ -214,7 +256,7 @@ final class AsxSqliteHandler implements AsxActionHandler
         try {
             $pdo = new \PDO('sqlite:'.$path, null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, $flags => $readWrite]);
         } catch (\PDOException $e) {
-            if (($e->errorInfo[1] ?? $e->getCode()) === self::CANNOT_OPEN) {
+            if ($this->isError($e, self::CANNOT_OPEN)) {
                 return null;
             }
             throw $e;
@@ -260,8 +302,7 @@ final class AsxSqliteHandler implements AsxActionHandler
         chmod($new, 0600);
 
         $pdo = $this->open($new);
-        // Readers do not wait for the writer. Kept in the file
-        $pdo->exec('PRAGMA journal_mode = WAL');
+        $this->useWal($pdo);
         $this->replaceTables($pdo);
         // Closed: SQLite puts everything in the file
         unset($pdo);

@@ -10,8 +10,8 @@ use Michel\UniTester\TestCase;
 final class AsxSqliteHandlerTest extends TestCase
 {
     private const ACTIONS = [
-        ['route' => '/mission/18', 'method' => 'GET', 'query' => ['tri' => 'été'], 'data' => [], 'once' => false],
-        ['route' => '/mission/18/valider', 'method' => 'POST', 'query' => [], 'data' => ['prix' => 10.0], 'once' => true],
+        ['route' => '/mission/18', 'query' => ['tri' => 'été']],
+        ['route' => '/mission/18/valider', 'method' => 'POST', 'data' => ['prix' => 10.0]],
     ];
 
     private string $directory;
@@ -41,7 +41,7 @@ final class AsxSqliteHandlerTest extends TestCase
     {
         foreach (['testOptions', 'testNothingIsCreatedBeforeTheFirstUse', 'testSaveAndFind', 'testExpiration', 'testTouchExtendsTheWholeSession',
             'testClaimOnce', 'testUsedActionStaysUsedAfterAnExtension', 'testForgetAndPurge', 'testOwners', 'testOldContextsLeave', 'testOtherDatabaseIsRefused',
-            'testOldFormatIsCreatedAgain', 'testEmptyOrUnfinishedFile', 'testCreatedOnce', 'testManyProcesses'] as $test) {
+            'testOldFormatIsCreatedAgain', 'testEmptyOrUnfinishedFile', 'testFileOfAnotherUser', 'testCreatedOnce', 'testManyProcesses'] as $test) {
             $this->reset();
             $this->$test();
         }
@@ -83,7 +83,6 @@ final class AsxSqliteHandlerTest extends TestCase
         $this->assertStrictEquals(self::ACTIONS, $found['actions']);
         $this->assertStrictEquals(AsxActionHandler::SESSION, $found['kind']);
         $this->assertStrictEquals('bob', $found['fingerprint']);
-        $this->assertStrictEquals('user-bob', $found['user']);
 
         // Another request, so another connection
         $this->assertEquals($found, (new AsxSqliteHandler(['path' => $this->path]))->find('a'));
@@ -106,13 +105,13 @@ final class AsxSqliteHandlerTest extends TestCase
 
     private function testTouchExtendsTheWholeSession(): void
     {
-        $this->session('menu', 'bob', 1);
-        $this->session('list', 'bob', 1);
-        $this->session('eve', 'eve', 1);
+        $this->session('menu', 'bob', 5);
+        $this->session('list', 'bob', 5);
+        $this->session('eve', 'eve', 5);
         $this->handler->touch('list', time() + 60);
         // Never shorter
         $this->handler->touch('list', time() + 1);
-        $this->later(2);
+        $this->later(6);
 
         $this->assertTrue($this->handler->find('menu') !== null);
         $this->assertTrue($this->handler->find('list') !== null);
@@ -137,10 +136,10 @@ final class AsxSqliteHandlerTest extends TestCase
 
     private function testUsedActionStaysUsedAfterAnExtension(): void
     {
-        $this->session('a', 'bob', 1);
+        $this->session('a', 'bob', 5);
         $this->assertTrue($this->handler->claim('a', 1));
         $this->handler->touch('a', time() + 60);
-        $this->later(2);
+        $this->later(6);
         $this->handler->purge();
 
         $this->assertTrue($this->handler->find('a') !== null);
@@ -168,17 +167,17 @@ final class AsxSqliteHandlerTest extends TestCase
     {
         // One owner by guest, one by start of the API, even with the same key
         foreach ([AsxActionHandler::GUEST => '', AsxActionHandler::API => 'key'] as $kind => $fingerprint) {
-            $this->handler->save($kind.'1', $kind, $fingerprint, '', self::ACTIONS, time() + 60);
-            $this->handler->save($kind.'2', $kind, $fingerprint, '', self::ACTIONS, time() + 60);
+            $this->handler->save($kind.'1', $kind, $fingerprint, self::ACTIONS, time() + 60);
+            $this->handler->save($kind.'2', $kind, $fingerprint, self::ACTIONS, time() + 60);
             $owner = $this->handler->find($kind.'1')['owner'];
             $this->assertTrue($owner !== $this->handler->find($kind.'2')['owner']);
 
-            $this->handler->save($kind.'3', $kind, $fingerprint, '', self::ACTIONS, time() + 60, $owner);
+            $this->handler->save($kind.'3', $kind, $fingerprint, self::ACTIONS, time() + 60, $owner);
             $this->assertStrictEquals($owner, $this->handler->find($kind.'3')['owner']);
         }
 
         // The owner of someone else is not taken
-        $this->handler->save('other', AsxActionHandler::API, 'other key', '', self::ACTIONS, time() + 60, $owner);
+        $this->handler->save('other', AsxActionHandler::API, 'other key', self::ACTIONS, time() + 60, $owner);
         $this->assertTrue($owner !== $this->handler->find('other')['owner']);
         // Two screens of one session: one owner
         $this->session('a', 'bob', 60);
@@ -229,7 +228,7 @@ final class AsxSqliteHandlerTest extends TestCase
         (new \PDO('sqlite:'.$this->path))->exec('ALTER TABLE asx_context RENAME COLUMN used_at TO old; PRAGMA user_version = 99');
 
         $handler = new AsxSqliteHandler(['path' => $this->path]);
-        $handler->save('b', AsxActionHandler::GUEST, '', '', self::ACTIONS, time() + 60);
+        $handler->save('b', AsxActionHandler::GUEST, '', self::ACTIONS, time() + 60);
         $this->assertTrue($handler->find('b') !== null);
         $this->assertNull($handler->find('a'));
     }
@@ -239,8 +238,11 @@ final class AsxSqliteHandlerTest extends TestCase
         // Empty file made by hand, and what a process killed during the creation leaves
         mkdir(dirname($this->path), 0700, true);
         touch($this->path);
+        $this->assertNull($this->handler->find('a'));
         $this->session('a', 'bob', 60);
         $this->assertTrue($this->handler->find('a') !== null);
+        // Same file as the one the handler creates
+        $this->assertStrictEquals('wal', (new \PDO('sqlite:'.$this->path))->query('PRAGMA journal_mode')->fetchColumn());
 
         $this->reset();
         mkdir(dirname($this->path), 0700, true);
@@ -248,6 +250,27 @@ final class AsxSqliteHandlerTest extends TestCase
         $this->session('a', 'bob', 60);
         $this->assertTrue($this->handler->find('a') !== null);
         $this->assertTrue(!file_exists($this->path.'.new'));
+    }
+
+    // Made by the developer, not writable by the user of PHP
+    private function testFileOfAnotherUser(): void
+    {
+        mkdir(dirname($this->path), 0700, true);
+        touch($this->path);
+        chmod($this->path, 0444);
+        if (is_writable($this->path)) {
+            // root writes everywhere
+            return;
+        }
+        try {
+            $this->session('a', 'bob', 60);
+            $message = 'accepted';
+        } catch (\RuntimeException $e) {
+            $message = $e->getMessage();
+        } finally {
+            chmod($this->path, 0600);
+        }
+        $this->assertStringContains($message, 'The user of PHP cannot write in "'.$this->path.'"');
     }
 
     // Once created, the file is opened directly: neither lock nor check
@@ -270,6 +293,16 @@ final class AsxSqliteHandlerTest extends TestCase
         // The file does not exist yet: created by all of them at once
         $this->assertStrictEquals(8, array_sum($this->processes('')));
         $this->assertStrictEquals([8, 8, 0], $this->count());
+
+        // The file exists, without its tables
+        for ($i = 0; $i < 3; $i++) {
+            $this->reset();
+            mkdir(dirname($this->path), 0700, true);
+            touch($this->path);
+            $this->assertStrictEquals(8, array_sum($this->processes('')));
+            $this->assertStrictEquals([8, 8, 0], $this->count());
+            $this->assertStrictEquals('wal', (new \PDO('sqlite:'.$this->path))->query('PRAGMA journal_mode')->fetchColumn());
+        }
 
         // The same action, at the same time: one winner
         for ($i = 0; $i < 3; $i++) {
@@ -305,7 +338,7 @@ final class AsxSqliteHandlerTest extends TestCase
 
     private function session(string $context, string $fingerprint, int $seconds): void
     {
-        $this->handler->save($context, AsxActionHandler::SESSION, $fingerprint, 'user-'.$fingerprint, self::ACTIONS, time() + $seconds);
+        $this->handler->save($context, AsxActionHandler::SESSION, $fingerprint, self::ACTIONS, time() + $seconds);
     }
 
     // Same as waiting that long

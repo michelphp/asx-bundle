@@ -33,7 +33,8 @@ final class AsxResponse extends JsonResponse
     }
 
     // Rendered screen: HTML blocks put into the [data-block] of the client
-    public static function page(string $route, ?string $title, ?string $layout, array $blocks, int $status = 200): self
+    // $route null: the client keeps the screen of its history
+    public static function page(?string $route, ?string $title, ?string $layout, array $blocks, int $status = 200): self
     {
         return new self(['status' => $status, 'route' => $route, 'title' => $title, 'layout' => $layout, 'blocks' => $blocks]);
     }

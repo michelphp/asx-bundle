@@ -24,14 +24,13 @@ interface AsxActionHandler
      *
      * @param string   $kind        SESSION, GUEST or API
      * @param string   $fingerprint hash of the session or of the API key, empty for a guest
-     * @param string   $user        user identifier, empty if unknown
-     * @param array[]  $actions     list of { route, method, query, data, once }
+     * @param array[]  $actions     list given by AsxActions::take(), returned as it is by find()
      * @param int|null $owner       owner returned by find(), to add a context to it
      */
-    public function save(string $context, string $kind, string $fingerprint, string $user, array $actions, int $expiresAt, ?int $owner = null): void;
+    public function save(string $context, string $kind, string $fingerprint, array $actions, int $expiresAt, ?int $owner = null): void;
 
     /**
-     * @return array{owner: int, kind: string, fingerprint: string, user: string, actions: array[]}|null null: unknown or expired
+     * @return array{owner: int, kind: string, fingerprint: string, actions: array[]}|null null: unknown or expired
      */
     public function find(string $context): ?array;
 

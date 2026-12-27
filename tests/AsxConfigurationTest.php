@@ -1,0 +1,96 @@
+<?php
+
+namespace Test\Michel\AsxBundle;
+
+use Michel\AsxBundle\AsxActionHandler;
+use Michel\AsxBundle\AsxActionListener;
+use Michel\AsxBundle\AsxActions;
+use Michel\AsxBundle\AsxGateway;
+use Michel\AsxBundle\AsxSqliteHandler;
+use Michel\AsxBundle\DependencyInjection\AsxExtension;
+use Michel\UniTester\TestCase;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Test\Michel\AsxBundle\Fixtures\MemoryHandler;
+
+// asx.actions: what is registered, and what is refused when the container is built
+final class AsxConfigurationTest extends TestCase
+{
+    protected function setUp(): void
+    {
+    }
+
+    protected function tearDown(): void
+    {
+    }
+
+    protected function execute(): void
+    {
+        $this->testSqliteByDefault();
+        $this->testValues();
+        $this->testHandlerOfTheApplication();
+        $this->testRefused();
+    }
+
+    private function testSqliteByDefault(): void
+    {
+        $container = $this->load([]);
+        $handler = $container->getDefinition(AsxActionHandler::class);
+        $this->assertStrictEquals(AsxSqliteHandler::class, $handler->getClass());
+        $this->assertStrictEquals([['path' => '%kernel.project_dir%/var/asxcontext.db']], $handler->getArguments());
+
+        $listener = $container->getDefinition(AsxActionListener::class);
+        $this->assertStrictEquals([7200, 900], array_slice($listener->getArguments(), 2));
+        $this->assertStrictEquals(['kernel.controller_arguments' => -1000, 'kernel.response' => -900],
+            array_column($listener->getTag('kernel.event_listener'), 'priority', 'event'));
+
+        $this->assertStrictEquals(AsxActions::class, (string) $container->getDefinition(AsxGateway::class)->getArgument(7));
+    }
+
+    private function testValues(): void
+    {
+        $container = $this->load(['actions' => ['options' => ['path' => '/data/asx.db'], 'lifetime' => 60, 'guest_lifetime' => 30]]);
+        $this->assertStrictEquals([['path' => '/data/asx.db']], $container->getDefinition(AsxActionHandler::class)->getArguments());
+        $this->assertStrictEquals([60, 30], array_slice($container->getDefinition(AsxActionListener::class)->getArguments(), 2));
+    }
+
+    private function testHandlerOfTheApplication(): void
+    {
+        MemoryHandler::$created = 0;
+        $container = $this->load(['actions' => ['handler' => MemoryHandler::class, 'options' => ['some-dsn' => 'x']]]);
+        $handler = $container->getDefinition(AsxActionHandler::class);
+        // Its options are its own, given as they are written
+        $this->assertStrictEquals([MemoryHandler::class, [['some-dsn' => 'x']]], [$handler->getClass(), $handler->getArguments()]);
+        // Not created while the container is built: it could connect to a server
+        $this->assertStrictEquals(0, MemoryHandler::$created);
+    }
+
+    private function testRefused(): void
+    {
+        foreach ([
+            'Unknown handler "mysql"' => ['handler' => 'mysql'],
+            'Unknown handler "stdClass"' => ['handler' => \stdClass::class],
+            'Unknown option "dsn"' => ['options' => ['dsn' => 'x']],
+            'needs the option "path"' => ['options' => ['path' => '']],
+            'lifetime' => ['lifetime' => 0],
+            'guest_lifetime' => ['guest_lifetime' => 0],
+            'Unrecognized option "database"' => ['database' => 'x'],
+        ] as $expected => $actions) {
+            try {
+                $this->load(['actions' => $actions]);
+                $message = 'accepted';
+            } catch (InvalidConfigurationException|\InvalidArgumentException $e) {
+                $message = $e->getMessage();
+            }
+            $this->assertStringContains($message, $expected);
+        }
+    }
+
+    private function load(array $config): ContainerBuilder
+    {
+        $container = new ContainerBuilder();
+        (new AsxExtension())->load([$config], $container);
+
+        return $container;
+    }
+}

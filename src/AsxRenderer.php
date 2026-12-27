@@ -18,6 +18,7 @@ final class AsxRenderer
         private readonly Environment $twig,
         private readonly RequestStack $requestStack,
         private readonly string $path,
+        private readonly ?AsxActions $actions = null,
     ) {
     }
 
@@ -25,6 +26,11 @@ final class AsxRenderer
     {
         $request = $this->requestStack->getMainRequest();
         $route = $request?->getPathInfo() ?? '/';
+        // Screen reached by a token: shown again (F5, Back) by a token. A refused form shows no new screen
+        if ($this->actions !== null && ($request?->attributes->get(AsxGateway::ACTION_ATTRIBUTE) ?? $request?->attributes->get(AsxGateway::ORIGIN_ATTRIBUTE)) !== null) {
+            $isGet = $request->isMethod('GET');
+            $route = $isGet || $status < 400 ? $this->actions->create($route, 'GET', $isGet ? $request->query->all() : []) : null;
+        }
         $context += ['asx_path' => $this->path, 'asx_route' => $route, 'asx_title' => $title];
 
         if ($request === null || !$request->attributes->get(AsxGateway::ATTRIBUTE)) {

@@ -15,5 +15,5 @@ while (microtime(true) < (float) $argv[3]) {
     usleep(100);
 }
 // The first use also creates the file and its tables, at the same time in every process
-$handler->save('own-'.getmypid(), AsxSqliteHandler::GUEST, '', '', [], time() + 60);
+$handler->save('own-'.getmypid(), AsxSqliteHandler::GUEST, '', [], time() + 60);
 echo $argv[2] === '' ? 1 : (int) $handler->claim($argv[2], 0);

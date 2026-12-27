@@ -13,12 +13,50 @@ final class Configuration implements ConfigurationInterface
         $treeBuilder = new TreeBuilder('asx');
         $treeBuilder->getRootNode()
             ->children()
+            ->append($this->actions())
             ->append($this->web())
             ->append($this->api())
             ->end()
         ;
 
         return $treeBuilder;
+    }
+
+    // Tokens given by asx_action(): used only by the applications that call it
+    private function actions(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('actions'))->getRootNode();
+        $node
+            ->addDefaultsIfNotSet()
+            ->children()
+            ->scalarNode('handler')
+            ->info('Where the actions are stored: sqlite, or a class that implements AsxActionHandler')
+            ->defaultValue('sqlite')
+            ->cannotBeEmpty()
+            ->end()
+
+            ->arrayNode('options')
+            ->info('Options of the handler. sqlite: path, the file (default: %kernel.project_dir%/var/asxcontext.db)')
+            ->normalizeKeys(false)
+            ->useAttributeAsKey('name')
+            ->variablePrototype()->end()
+            ->end()
+
+            ->integerNode('lifetime')
+            ->info('Seconds without activity before the links of a session expire')
+            ->min(1)
+            ->defaultValue(7200)
+            ->end()
+
+            ->integerNode('guest_lifetime')
+            ->info('Same, for a visitor who arrives without session and has not done anything yet')
+            ->min(1)
+            ->defaultValue(900)
+            ->end()
+            ->end()
+        ;
+
+        return $node;
     }
 
     // For the browser

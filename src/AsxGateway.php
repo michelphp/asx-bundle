@@ -6,6 +6,7 @@ use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\GoneHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
@@ -16,6 +17,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 //   POST <asx.api.path>         → call of another application, see AsxApiGateway
 //   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
 //                             fake request passed to the Symfony router, response converted to an AsxResponse
+// The route of the envelope is a path, or a token of asx_action(): the route, method and parameters stored for it are then used.
 // Symfony redirects inside the application are followed on the server: the client receives the final screen.
 // A redirect to another site is given to the client, which opens it.
 // Any other URL answers 404, except the profiler in debug. The paths served outside the protocol
@@ -28,6 +30,11 @@ final class AsxGateway
     public const LAYOUT_ATTRIBUTE = '_asx_layout';
     // Attribute of the fake request: [data-block] present in the client's page
     public const BLOCKS_ATTRIBUTE = '_asx_blocks';
+    // Attribute of the fake request: action of the token sent by the client, checked by AsxActionListener
+    // { context, number, owner, kind, fingerprint, route, method, query, data, once }
+    public const ACTION_ATTRIBUTE = '_asx_action';
+    // Same action, on the fake requests that follow its redirect
+    public const ORIGIN_ATTRIBUTE = '_asx_origin';
     // Attribute of a refused request: HTTP exception thrown by AsxExceptionListener, inside Symfony
     // (error page, profiler and logs of Symfony, as for any other error)
     public const EXCEPTION_ATTRIBUTE = '_asx_exception';
@@ -41,6 +48,12 @@ final class AsxGateway
         405 => 'Action not allowed on this screen.',
         500 => 'The server encountered an error.',
         503 => 'Service temporarily unavailable.',
+    ];
+
+    // Same, for a request sent with a token
+    private const TOKEN_MESSAGES = [
+        409 => 'Action already done, or no longer possible.',
+        410 => 'This page has expired, please open it again.',
     ];
 
     // Redirects followed before giving up
@@ -58,6 +71,7 @@ final class AsxGateway
      * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
      * @param array<string, string> $entries other URLs serving a first page (GET only), URL => start route
      * @param AsxApiGateway|null $api its routes are never reached from a screen
+     * @param AsxActions|null $actions reads the tokens; null: only paths are accepted
      */
     public function __construct(
         private readonly string $path,
@@ -67,6 +81,7 @@ final class AsxGateway
         private readonly array $allowedIps = [],
         private readonly array $entries = [],
         private readonly ?AsxApiGateway $api = null,
+        private readonly ?AsxActions $actions = null,
     ) {
         $this->messages = array_replace(self::MESSAGES, $messages);
     }
@@ -129,16 +144,45 @@ final class AsxGateway
         if ($envelope === null) {
             return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException('Invalid ASX envelope.')));
         }
+        // Path: goes on as it is. Token: replaced by what was stored for it
+        $action = null;
+        if (preg_match(AsxActions::PATTERN, $envelope['route'])) {
+            $action = $this->actions->find($envelope['route']);
+            if ($action === null) {
+                return $this->toEnvelope($this->refuse($request, $symfony, new GoneHttpException('Unknown or expired ASX token.')), true);
+            }
+            $envelope = $this->applyAction($action, $envelope);
+        }
 
         // State of the client's page: layout and displayed blocks
         $client = ['layout' => $envelope['layout'], 'blocks' => $envelope['blocks']];
         $fake = $this->forge($request, $envelope['route'], $envelope['method'], $envelope['query'], $envelope['data'],
             $request->files->all(), [], true, $client);
+        $fake->attributes->set(self::ACTION_ATTRIBUTE, $action);
         [$response, $cookies] = $this->follow($request, $fake, $symfony, true, $client);
 
         return $response === null
             ? $this->toEnvelope($this->refuse($request, $symfony, new HttpException(Response::HTTP_INTERNAL_SERVER_ERROR, 'Too many redirects.')))
-            : $this->withCookies($this->toEnvelope($response), $cookies);
+            : $this->withCookies($this->toEnvelope($response, $action !== null), $cookies);
+    }
+
+    // Route, method and parameters of the server; the client only adds its own values
+    private function applyAction(array $action, array $envelope): array
+    {
+        $data = $envelope['data'];
+        // Names as PHP reads them in a URL: "id[0]" or " id" would replace the "id" of the server
+        parse_str(http_build_query($envelope['query']), $query);
+        // Symfony would run another method
+        unset($query['_method'], $data['_method']);
+        // In both: Request::get() reads the query before the data
+        $fixed = $action['query'] + $action['data'];
+
+        return [
+            'route' => $action['route'],
+            'method' => $action['method'],
+            'query' => $action['query'] + array_diff_key($query, $fixed),
+            'data' => $action['data'] + array_diff_key($data, $fixed),
+        ] + $envelope;
     }
 
     // Runs the fake request and follows the Symfony redirects here (login, after a POST...):
@@ -147,6 +191,7 @@ final class AsxGateway
     private function follow(Request $request, Request $fake, \Closure $symfony, bool $partial, array $client): array
     {
         $cookies = [];
+        $action = $fake->attributes->get(self::ACTION_ATTRIBUTE);
 
         for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
             // The API has its own entry, with its key
@@ -172,6 +217,7 @@ final class AsxGateway
             }
 
             $fake = $this->forge($request, $target[0], 'GET', $target[1], [], [], $cookies, $partial, $client);
+            $fake->attributes->set(self::ORIGIN_ATTRIBUTE, $action);
         }
 
         return [null, $cookies];
@@ -202,7 +248,8 @@ final class AsxGateway
         $blocks = $envelope['blocks'] ?? [];
 
         // Internal route only: absolute path, neither host nor scheme, never the gateway itself
-        if (!is_string($route) || !preg_match('~^/(?!/)[^\s?#]*$~', $route) || $route === $this->path) {
+        $isToken = $this->actions !== null && is_string($route) && preg_match(AsxActions::PATTERN, $route);
+        if (!is_string($route) || (!$isToken && !preg_match('~^/(?!/)[^\s?#]*$~', $route)) || $route === $this->path) {
             return null;
         }
         if (!in_array($method, self::METHODS, true) || !is_array($query) || !is_array($data)) {
@@ -245,7 +292,7 @@ final class AsxGateway
     }
 
     // Any Symfony response brought back to the protocol (except files, sent as they are)
-    private function toEnvelope(Response $response): Response
+    private function toEnvelope(Response $response, bool $isToken = false): Response
     {
         if ($response instanceof AsxResponse) {
             return $this->withDebugInfo($response, $response);
@@ -264,7 +311,7 @@ final class AsxGateway
             $envelope = AsxResponse::data(json_decode((string) $response->getContent(), true), $response->getStatusCode());
         } elseif ($response->getStatusCode() >= 400) {
             $status = $response->getStatusCode();
-            $envelope = AsxResponse::failure($status, $this->messages[$status] ?? 'Error '.$status.'.');
+            $envelope = AsxResponse::failure($status, $this->messages[$status] ?? ($isToken ? self::TOKEN_MESSAGES[$status] ?? null : null) ?? 'Error '.$status.'.');
         } elseif ($type === '' || str_starts_with($type, 'text/html')) {
             $envelope = AsxResponse::failure(Response::HTTP_INTERNAL_SERVER_ERROR, 'Response out of the ASX protocol.');
         } else {

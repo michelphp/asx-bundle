@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+
+{% block asx_layout %}app{% endblock %}
+
+{% block layout %}<nav><a {{ asx_action('/missions') }}>menu</a></nav><main data-block="main">{% block main %}<h1>{{ screen }}</h1>
+{% if screen == 'missions' %}
+<a {{ asx_action('/missions/show', 'GET', {id: 12}) }}>show</a>
+<button {{ asx_action('/missions/show', 'POST', {id: 12}) }}>post</button>
+<button {{ asx_action('/missions/show', 'POST', {id: 12}, {once: false}) }}>again</button>
+<form {{ asx_form('/missions/show', 'GET', {sort: 'name'}) }}><button>search</button></form>
+<form {{ asx_form('/missions/save', 'POST') }}><button>save</button></form>
+<a {{ asx_action('/missions/screen') }}>screen</a>
+<a {{ asx_action('/missions/export') }}>export</a>
+<a {{ asx_action('/private') }}>private</a>
+<a {{ asx_action('/api/users') }}>api</a>
+<a {{ asx_action('/logout') }}>logout</a>
+{% else %}
+<form {{ asx_form('/login', 'POST') }}><button>login</button></form>
+<a {{ asx_action('/sso') }}>sso</a>
+{% endif %}{% endblock %}</main>{% endblock %}
