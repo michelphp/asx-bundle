@@ -42,6 +42,7 @@
     <li><a href="#security">12. Security</a></li>
     <li><a href="#debug">13. Debugging</a></li>
     <li><a href="#api">14. API mode</a></li>
+<li><a href="#tokens">15. Hidden routes</a></li>
   </ol>
 </nav>
 
@@ -230,7 +231,7 @@ Asx.start();</pre>
 <table>
   <thead><tr><th>Attribute</th><th>Effect</th></tr></thead>
   <tbody>
-    <tr><td><code>data-route="/client/12"</code></td><td>On any element: navigation. On a <code>&lt;form&gt;</code> or a submit button: the route the form is sent to.</td></tr>
+    <tr><td><code>data-route="/client/12"</code></td><td>On any element: navigation. On a <code>&lt;form&gt;</code> or a submit button: the route the form is sent to. <code>asx_action()</code> writes a token instead, see <a href="#tokens">Hidden routes</a>.</td></tr>
     <tr><td><code>data-method="POST"</code></td><td>Method of a link or a button. A form uses its <code>method</code>.</td></tr>
     <tr><td><code>data-params='{"page":2}'</code></td><td>Query (GET) or data (other methods) of a link.</td></tr>
     <tr><td><code>data-confirm="Delete?"</code></td><td>Asks <code>Asx.confirm()</code> first.</td></tr>
@@ -333,7 +334,7 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
   <li><strong>One door.</strong> Every path but <code>path</code>, <code>/</code> and the ones your Kernel lets through answers 404: scanners do not see your routes.</li>
   <li><strong>Your firewall still decides.</strong> Each fake request goes through the firewall and <code>access_control</code> like a normal one. The gateway is not an authorization layer: keep your rules and voters.</li>
   <li><strong>Same session.</strong> The fake request carries the cookies, headers and IP of the browser. Cookies set on the way (login, logout) go back to the browser.</li>
-  <li><strong>CSRF.</strong> Keep the CSRF tokens of your forms. JSON requests need a CORS preflight from another site; multipart ones do not, so leave the session cookie <code>SameSite=Lax</code> (the Symfony default) or <code>Strict</code>, never <code>None</code>.</li>
+  <li><strong>CSRF.</strong> Keep the CSRF tokens of your forms. Another site can send an envelope without a CORS preflight (as <code>text/plain</code> or multipart), so leave the session cookie <code>SameSite=Lax</code> (the Symfony default) or <code>Strict</code>, never <code>None</code>.</li>
   <li><strong>Redirects.</strong> The gateway runs only redirects to its own host; another site is opened by the browser, never run as a route. As in any Symfony application, check an address given by the user before you redirect to it.</li>
 </ul>
 
@@ -367,6 +368,58 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
 <p>From another application, with <code>michel/httpclient</code>:</p>
 <pre>$client = <span class="k">new</span> AsxApiClient(<span class="v">'https://other.app/api'</span>, $key);
 $user = $client->call(<span class="v">'PUT'</span>, <span class="v">'/api/users/12'</span>, data: [<span class="v">'active'</span> => <span class="k">false</span>]);   <span class="c">// AsxApiException if refused</span></pre>
+
+<h2 id="tokens">15. Hidden routes</h2>
+<p><code>data-route="/client/12"</code> shows the route in the HTML. With <code>asx_action()</code>, the page holds a token instead. The route, the method and the parameters stay on the server, with the session they were given to.</p>
+<pre>&lt;a {{ asx_action('/client/12') }}&gt;Client 12&lt;/a&gt;
+&lt;button {{ asx_action('/client/12/delete', 'POST') }} data-confirm="Delete?"&gt;Delete&lt;/button&gt;
+&lt;button {{ asx_action('/cart/add', 'POST', {id: 12}, {once: false}) }}&gt;+1&lt;/button&gt;
+&lt;form {{ asx_form('/client/save', 'POST') }}&gt;
+    &lt;button {{ asx_form('/client/draft', 'POST') }}&gt;Draft&lt;/button&gt;
+&lt;/form&gt;
+&lt;img {{ asx_src('/document/12/preview') }}&gt;</pre>
+<p>The browser receives <code>&lt;a data-route="kX82hdQ0cVnW3mB7sLr5Yg.0"&gt;</code>. Nothing to switch on: an application that never calls these functions stores nothing.</p>
+<div class="table-box">
+<table>
+  <thead><tr><th>Function</th><th>For</th><th>Third argument</th></tr></thead>
+  <tbody>
+    <tr><td><code>asx_action(route, method, params, options)</code></td><td>Link, button</td><td>Query of a GET, data of the other methods</td></tr>
+    <tr><td><code>asx_form(route, method, params, options)</code></td><td>Form, submit button</td><td>Query; the fields are added by the browser</td></tr>
+    <tr><td><code>asx_src(route, query)</code></td><td>Image, iframe...</td><td></td></tr>
+    <tr><td><code>$actions-&gt;create(route, method, query, data, once)</code></td><td>PHP, service <code>AsxActions</code>: <code>AsxResponse::redirect($actions-&gt;create('/client/12'))</code></td><td></td></tr>
+  </tbody>
+</table>
+</div>
+<h3>What a token allows</h3>
+<div class="table-box">
+<table>
+  <thead><tr><th>Case</th><th>Answer</th></tr></thead>
+  <tbody>
+    <tr><td>Other session, unknown or expired token</td><td>410</td></tr>
+    <tr><td>GET sent again</td><td>Accepted until it expires</td></tr>
+    <tr><td>Other method sent again</td><td>409, except with <code>{once: false}</code> or after a 4xx (invalid form)</td></tr>
+    <tr><td>Parameter of the function, or method, changed in the browser</td><td>Ignored: the ones of the server are used</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The session and the single use are checked just before the controller, after the firewall and your listeners. Each action extends all the tokens of the session.</p>
+<h3>Your responsibility</h3>
+<ul>
+  <li><strong>Write every route this way.</strong> A route in clear is still accepted, in the same page or not. <code>asx_action()</code> hides a route, it does not forbid it: someone who guesses <code>/client/13</code> can send it. Keep checking the rights in your controllers and your firewall.</li>
+  <li>The first page shows its own route (<code>start_route</code>, <code>entries</code>) in clear. <code>AsxResponse::page()</code> and <code>redirect()</code> send the route you give them.</li>
+  <li>The fields of a form are free: an id in a hidden field can be changed.</li>
+  <li>Not in <code>{% cache %}</code>, a streamed response, an email or a command: the token belongs to one session and one response.</li>
+  <li>Login and logout change the session: the tokens already displayed answer 410. If your menu holds some, render it again: <code>$asx-&gt;render($template, $context, $title, ['layout'])</code>.</li>
+</ul>
+<h3>Storage</h3>
+<pre><span class="k">asx:</span>
+  <span class="k">actions:</span>
+    <span class="k">handler:</span> <span class="v">sqlite</span>          <span class="c"># or your class implementing AsxActionHandler</span>
+    <span class="k">options:</span>
+      <span class="k">path:</span> <span class="v">'%kernel.project_dir%/var/asxcontext.db'</span>
+    <span class="k">lifetime:</span> <span class="v">7200</span>           <span class="c"># seconds without activity</span>
+    <span class="k">guest_lifetime:</span> <span class="v">900</span>      <span class="c"># visitor who arrives without session, until the first action</span></pre>
+<p>The file and its tables are created at the first use. You can also create an empty file yourself (<code>touch</code>), writable by the user of PHP, as its directory. It needs the extension <code>pdo_sqlite</code>, a path out of <code>public/</code> and a local disk: with several servers, write a handler for a shared database.</p>
 
 </article>
 </div>

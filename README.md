@@ -66,6 +66,13 @@ asx:
         /admin: '%env(json:ADMIN_IPS)%'
     messages:
       404: 'Écran introuvable.'
+  # Storage of asx_action(), see "Hidden routes"
+  actions:
+    handler: sqlite
+    options:
+      path: '%kernel.project_dir%/var/asxcontext.db'
+    lifetime: 7200
+    guest_lifetime: 900
   # Calls of other applications, see "API mode"
   api:
     path: /api
@@ -82,6 +89,10 @@ Version 2 moved the page options from `asx` to `asx.web`. Nothing else changes f
 | `web.messages` | English | Message shown for an HTTP error status, replacing the default one  |
 | `web.entries` | none    | Other URLs serving a first page on GET, URL => start route (e.g. `/admin: /admin`) |
 | `web.access.ips` | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
+| `actions.handler` | `sqlite` | Storage of `asx_action()`: `sqlite`, or your class implementing `AsxActionHandler` |
+| `actions.options` | `path: var/asxcontext.db` | Options of the handler |
+| `actions.lifetime` | `7200` | Seconds without activity before the tokens of a session expire |
+| `actions.guest_lifetime` | `900` | Same, for a visitor who arrives without session, until the first action |
 | `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below)            |
 | `api.key`     | none    | Key expected from the callers, required with `api.path`            |
 | `api.ips`     | none    | IPs or CIDR allowed to call the API; empty: every IP, the key is still required |
@@ -103,6 +114,31 @@ entries:
 ```
 
 The browser keeps the URL it opened; the route only decides what is rendered.
+
+## Hidden routes (optional)
+
+`data-route="/client/12"` shows the route in the HTML. With `asx_action()`, the page holds a token instead; the route, the method and the parameters stay on the server, in SQLite:
+
+```twig
+<a {{ asx_action('/client/12') }}>Client 12</a>
+<button {{ asx_action('/client/12/delete', 'POST') }} data-confirm="Delete?">Delete</button>
+<button {{ asx_action('/cart/add', 'POST', {id: 12}, {once: false}) }}>+1</button>
+<form {{ asx_form('/client/save', 'POST') }}>...</form>
+<img {{ asx_src('/document/12/preview') }}>
+```
+
+```html
+<a data-route="kX82hdQ0cVnW3mB7sLr5Yg.0">Client 12</a>
+```
+
+In PHP: `AsxResponse::redirect($actions->create('/client/12'))`, with the service `Michel\AsxBundle\AsxActions`.
+
+- A token only works in the session it was given to (410 otherwise), until `lifetime` without activity.
+- A `GET` can be repeated. The other methods run once (409 the second time), except with `{once: false}`. After a 4xx (invalid form), it can be sent again.
+- The parameters given to the function cannot be changed by the browser.
+- Nothing to switch on: without any `asx_action()`, nothing is stored. The `sqlite` handler needs `pdo_sqlite`, and a local disk (one server).
+
+**It is up to you to write every route this way.** A route in clear is still accepted: `asx_action()` hides a route, it does not forbid it. Someone who guesses `/client/13` can send it, so keep checking the rights in your controllers and your firewall.
 
 ## API mode (optional)
 
@@ -154,6 +190,7 @@ $user = $client->call('PUT', '/api/users/12', data: ['active' => false]);   // A
 - `Michel\AsxBundle\AsxApiGateway`: the rules of the API mode, called by `AsxGateway`, `Michel\AsxBundle\AsxApiClient`: its PHP client.
 - `Michel\AsxBundle\AsxRenderer`: `$asx->render($template, $context, $title, $blocks)` renders the full page, or only the blocks the client needs.
 - `Michel\AsxBundle\AsxResponse`: the JSON envelope (`redirect`, `data`, `failure`, `withMessage`, `withErrors`, `withEvent`).
+- `Michel\AsxBundle\AsxActions`: the tokens, behind `asx_action()`, `asx_form()` and `asx_src()`.
 - `assets/asx.js`: the client, one ES module without dependency.
 
 ## Tests
