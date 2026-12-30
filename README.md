@@ -58,9 +58,7 @@ asx:
   # Pages, for the browser
   web:
     path: /asx
-    start_route: /
-    entries:
-      /admin: /admin
+    start_routes: [/, /admin]
     access:
       ips:
         /admin: '%env(json:ADMIN_IPS)%'
@@ -79,36 +77,39 @@ Version 2 moved the page options from `asx` to `asx.web`. Nothing else changes f
 | Option        | Default | Description                                                        |
 |---------------|---------|--------------------------------------------------------------------|
 | `web.path` | `/asx`  | The only URL of the application (`/` serves the same first page)  |
-| `web.start_route` | `/`     | Route rendered on the first page                                   |
+| `web.start_routes` | `[/]` | The pages that can be opened in the browser (see below) |
 | `web.messages` | English | Message shown for an HTTP error status, replacing the default one  |
-| `web.entries` | none    | Other URLs serving a first page on GET, URL => start route (e.g. `/admin: /admin`) |
 | `web.access.ips` | none    | Route prefixes reserved to some client IPs or CIDR (404 for the others) |
 | `web.security` | `false` | Only the tokens given by `asx_action()` are accepted, a route in clear is refused (see below) |
 | `web.security.handler` | `sqlite` | Storage of the tokens: `sqlite`, or your class implementing `AsxActionHandler` |
 | `web.security.options` | `path: var/asxcontext.db` | Options of the handler |
 | `web.security.lifetime` | `7200` | Seconds without activity before the tokens of a session expire |
 | `web.security.guest_lifetime` | `900` | Same, for a visitor who arrives without session, until the first action |
-| `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below)            |
+| `api.path`    | none    | API mode: the only URL of the API, e.g. `/api` (see below). Several accesses: `api.<name>.path`, `key`, `ips` |
 | `api.key`     | none    | Key expected from the callers, required with `api.path`            |
 | `api.ips`     | none    | IPs or CIDR allowed to call the API; empty: every IP, the key is still required |
 
-### `entries`: key and value
+### `start_routes`
 
-Each entry reads `URL opened by the browser: route rendered as the first page`.
-
-- **Key**: the URL typed or bookmarked (`GET` only). Without an entry, that URL answers 404 like every URL other than `path` and `/`.
-- **Value**: the route the gateway renders behind it, exactly like `start_route` for `/`. After this first page, everything goes through `path`.
-
-Both are often the same, because the entry shows its own page:
+The pages that can be opened by typing their URL in the browser. After this first page, everything goes through `path`.
 
 ```yaml
-entries:
-  /admin: /admin            # GET /admin shows the /admin route
-  /login: /login            # GET /login shows the login page (e.g. after a firewall redirect)
-  /dashboard: /admin/stats  # GET /dashboard opens straight on /admin/stats
+start_routes: [/, /admin]    # GET / shows the route /, GET /admin the route /admin
+```
+
+Another URL answers 404. `/` is always open, even if it is not in the list.
+
+To give a page another URL, write `URL: route`:
+
+```yaml
+start_routes:
+  /: /
+  /dashboard: /admin/stats   # GET /dashboard shows the route /admin/stats
 ```
 
 The browser keeps the URL it opened; the route only decides what is rendered.
+
+Before 3.2, this was written `start_route: /` and `entries: { /admin: /admin }`. It still works, but not together with `start_routes`.
 
 ## Security (optional)
 
@@ -190,6 +191,34 @@ From another application (needs `michel/httpclient`):
 $client = new AsxApiClient('https://other.app/api', $key);
 $user = $client->call('PUT', '/api/users/12', data: ['active' => false]);   // AsxApiException if refused
 ```
+
+### Several accesses
+
+One application, several callers: give each one a name, the one you want, and its own URL.
+
+```yaml
+asx:
+  api:
+    partners:
+      path: /api
+      key: '%env(API_KEY)%'
+      ips: '%env(API_TRUSTED_IPS)%'
+    mobile:
+      path: /api/mobile
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `path` | required | The URL where this caller sends everything |
+| `key` | none | Key expected in `X-API-Key`. Empty variable: nobody enters |
+| `ips` | every IP | IPs or CIDR allowed |
+
+- **With a key**, a program: it reaches the routes under its `path`, as above. With `/api` and `/api/partner`, the key of `/api` does not open the routes under `/api/partner/`.
+- **Without key**, a mobile application: it reaches the same screens as the browser, with the same envelope and the same answers as `POST <web.path>`. Redirects are followed, cookies are kept. It has no page, so the routes are in clear, without the tokens of `web.security`, and `GET` answers 405. It never reaches the API routes, nor the ones of `web.access.ips`, whatever the IP.
+
+Without key, the gateway lets everybody in: your firewall must check the caller, with a token in a header for example, in a stateless firewall. Do not accept the session of the browser there: it would get around `web.security`.
+
+To recognize the caller of a screen: `$request->attributes->get(AsxGateway::API_ATTRIBUTE)` gives the name (`mobile`), or null for the browser. The client cannot write it.
 
 ## What you get
 

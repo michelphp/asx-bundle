@@ -6,12 +6,15 @@ use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 // API mode (asx.api): the calls of other applications go through one URL, protected here once for all.
 //   POST <asx.api.path> → body = envelope { v, route, method, query, data }, key in the X-API-Key header
 //   Only the routes under <asx.api.path>/ are reached. Neither cookie, nor session, nor redirect: the API is not a screen.
 //   Response { v, status, data, error }, with the real HTTP status, or the file for a download.
-// Called by AsxGateway: the Kernel does not change. Without asx.api.path, this mode does not exist.
+// One object per access of asx.api, each with its URL. Without key, the access reaches the screens instead (mobile application):
+// AsxGateway then runs its own protocol, and only asks here for the IP.
+// Called by AsxGateway: the Kernel does not change. Without asx.api, this mode does not exist.
 final class AsxApiGateway
 {
     public const KEY_HEADER = 'X-API-Key';
@@ -32,13 +35,15 @@ final class AsxApiGateway
 
     /**
      * @param string|null     $path the only URL of the API, e.g. /api; null: no API
-     * @param string          $key  key expected from the callers; empty: nobody enters
+     * @param string|null     $key  key expected from the callers; empty: nobody enters; null: no key, reaches the screens and not the routes under $path
      * @param string|string[] $ips  IPs or CIDR allowed: list, JSON list or comma-separated; empty: every IP, the key is still required
+     * @param string[]        $others  URLs under $path that belong to another access: their routes are not reached from here
      */
     public function __construct(
         private readonly ?string $path,
-        private readonly string $key,
+        private readonly ?string $key,
         private readonly array|string $ips,
+        private readonly array $others = [],
     ) {
     }
 
@@ -46,6 +51,24 @@ final class AsxApiGateway
     public function supports(Request $request): bool
     {
         return $this->path !== null && $request->getPathInfo() === $this->path;
+    }
+
+    public function hasScreens(): bool
+    {
+        return $this->key === null;
+    }
+
+    // Key and IP; null: the request may enter
+    public function refuse(Request $request): ?HttpException
+    {
+        if (!$this->isIpAllowed($request)) {
+            return new HttpException(403, 'IP not allowed.');
+        }
+        if ($this->key !== null && ($this->key === '' || !hash_equals($this->key, (string) $request->headers->get(self::KEY_HEADER)))) {
+            return new HttpException(401, 'Missing or invalid key.');
+        }
+
+        return null;
     }
 
     // Route reserved to the API, whatever the way it is written: the Symfony router decodes the path
@@ -56,7 +79,20 @@ final class AsxApiGateway
         }
         $route = rawurldecode($route);
 
-        return $route === $this->path || str_starts_with($route, $this->path.'/');
+        // Without key, only the URL itself: "/mobile/login" may be a screen
+        return $route === $this->path || (!$this->hasScreens() && str_starts_with($route, $this->path.'/'));
+    }
+
+    private function isOther(string $route): bool
+    {
+        $route = rawurldecode($route);
+        foreach ($this->others as $path) {
+            if ($route === $path || str_starts_with($route, $path.'/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -64,11 +100,9 @@ final class AsxApiGateway
      */
     public function handle(Request $request, \Closure $symfony): Response
     {
-        if (!$this->isIpAllowed($request)) {
-            return $this->error(403, 'IP not allowed.');
-        }
-        if ($this->key === '' || !hash_equals($this->key, (string) $request->headers->get(self::KEY_HEADER))) {
-            return $this->error(401, 'Missing or invalid key.');
+        $refusal = $this->refuse($request);
+        if ($refusal !== null) {
+            return $this->error($refusal->getStatusCode(), $refusal->getMessage());
         }
         if (!$request->isMethod('POST')) {
             return $this->error(405, 'POST only.');
@@ -78,7 +112,7 @@ final class AsxApiGateway
         if ($envelope === null) {
             return $this->error(400, 'Invalid envelope.');
         }
-        if (!$this->isApiRoute($envelope['route']) || rawurldecode($envelope['route']) === $this->path) {
+        if (!$this->isApiRoute($envelope['route']) || rawurldecode($envelope['route']) === $this->path || $this->isOther($envelope['route'])) {
             return $this->error(404, 'Route not found.');
         }
 

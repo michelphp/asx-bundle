@@ -31,6 +31,7 @@ final class AsxConfigurationTest extends TestCase
         $this->testValues();
         $this->testHandlerOfTheApplication();
         $this->testRefused();
+        $this->testStartRoutes();
     }
 
     private function testOffByDefault(): void
@@ -96,6 +97,36 @@ final class AsxConfigurationTest extends TestCase
                 $message = $e->getMessage();
             }
             $this->assertStringContains($message, $expected);
+        }
+    }
+
+    private function testStartRoutes(): void
+    {
+        $read = function (array $web): array {
+            $container = $this->load(['web' => $web]);
+
+            return [$container->getParameter('asx.start_route'), $container->getParameter('asx.entries')];
+        };
+        // List, then with another URL
+        $this->assertStrictEquals(['/', ['/admin' => '/admin', '/my-page' => '/my-page']], $read(['start_routes' => ['/', '/admin', '/my-page']]));
+        $this->assertStrictEquals(['/home', ['/dashboard' => '/admin/stats']], $read(['start_routes' => ['/' => '/home', '/dashboard' => '/admin/stats']]));
+        $this->assertStrictEquals(['/', ['/admin' => '/admin']], $read(['start_routes' => ['/admin']]));
+        $this->assertStrictEquals(['/', []], $read(['start_routes' => []]));
+        // Prefix with a dash: kept as it is written, or its restriction would protect nothing
+        $this->assertStrictEquals(['/my-admin' => ['10.0.0.0/8']], $this->load(['web' => ['access' => ['ips' => ['/my-admin' => ['10.0.0.0/8']]]]])->getParameter('asx.access.ips'));
+        // As before
+        $this->assertStrictEquals(['/home', ['/admin' => '/admin']], $read(['start_route' => '/home', 'entries' => ['/admin' => '/admin']]));
+        $this->assertStrictEquals(['/', []], $read([]));
+
+        foreach ([['start_routes' => ['admin']], ['start_routes' => ['//host']], ['start_routes' => ['/a?b=1']], ['start_routes' => ['admin' => '/admin']], ['start_routes' => [['/admin']]],
+            ['start_routes' => ['/'], 'start_route' => '/'], ['start_routes' => ['/'], 'entries' => ['/admin' => '/admin']]] as $web) {
+            try {
+                $read($web);
+                $message = 'accepted: '.json_encode($web);
+            } catch (InvalidConfigurationException $e) {
+                $message = $e->getMessage();
+            }
+            $this->assertStringContains($message, 'asx.web.start_routes');
         }
     }
 

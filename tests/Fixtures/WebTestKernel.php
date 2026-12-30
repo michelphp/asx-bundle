@@ -53,8 +53,13 @@ final class WebTestKernel extends Kernel
             'access_control' => [['path' => '^/missions', 'roles' => 'ROLE_USER']],
         ]);
         $container->extension('asx', [
-            'web' => ['security' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']], 'start_route' => '/', 'access' => ['ips' => ['/private' => ['10.0.0.0/8']]]],
-            'api' => ['path' => '/api', 'key' => 'secret'],
+            'web' => ['security' => ['options' => ['path' => '%env(ASX_TEST_DATABASE)%']], 'start_routes' => ['/', '/login'], 'access' => ['ips' => ['/private' => ['10.0.0.0/8']]]],
+            'api' => [
+                'programs' => ['path' => '/api', 'key' => 'secret'],
+                'partner' => ['path' => '/api/partner', 'key' => 'other'],
+                'phone' => ['path' => '/api/phone'],
+                'tablet' => ['path' => '/tablet', 'ips' => ['10.0.0.0/8']],
+            ],
         ]);
 
         $services = $container->services();
@@ -77,6 +82,8 @@ final class WebTestKernel extends Kernel
         $routes->add('admin', '/admin')->controller([WebController::class, 'show']);
         $routes->add('private', '/private')->controller([WebController::class, 'show']);
         $routes->add('api', '/api/users')->controller([WebController::class, 'show']);
+        $routes->add('partner', '/api/partner/users')->controller([WebController::class, 'show']);
+        $routes->add('tablet', '/tablet/login')->controller([WebController::class, 'show']);
     }
 
     public function getProjectDir(): string

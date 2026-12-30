@@ -115,6 +115,11 @@ final class AsxWebActionsTest extends TestCase
 
     private function testLoginAndLogoutOfSymfony(): void
     {
+        // Opened at its own URL (start_routes), the others are not
+        $page = $this->browse(Request::create('/login'))->getContent();
+        $this->assertStringContains($page, '<!DOCTYPE html>');
+        $this->assertStrictEquals(404, $this->browse(Request::create('/missions'))->getStatusCode());
+
         $login = $this->link($this->start(), 'login');
         // Wrong password: the form comes back, and works
         $failed = $this->send($login, ['data' => ['_username' => 'bob', '_password' => 'wrong']]);

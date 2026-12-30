@@ -175,7 +175,7 @@ final class AsxApiGatewayTest extends TestCase
     private function testConfiguration(): void
     {
         $process = static fn (array $api): array => (new Processor())->processConfiguration(new Configuration(), [['api' => $api]])['api'];
-        $this->assertEquals(['path' => '/internal/api', 'key' => 'k', 'ips' => []], $process(['path' => '/internal/api', 'key' => 'k']));
+        $this->assertEquals([Configuration::SINGLE => ['path' => '/internal/api', 'key' => 'k', 'ips' => []]], $process(['path' => '/internal/api', 'key' => 'k']));
         foreach ([['path' => 'api', 'key' => 'k'], ['path' => '/api/', 'key' => 'k'], ['path' => '/', 'key' => 'k'], ['path' => '/api'], ['path' => '/api', 'key' => 'k', 'ips' => 1]] as $invalid) {
             try {
                 $process($invalid);

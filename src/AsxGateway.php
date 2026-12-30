@@ -14,7 +14,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // Entry point of the application, called by the Kernel for each main request:
 //   GET <path> without body → first page, rendered in full (HTML)
-//   POST <asx.api.path>         → call of another application, see AsxApiGateway
+//   POST <path of asx.api>      → call of another application, see AsxApiGateway; without key, same protocol as POST <path>, see enter()
 //   POST <path>             → body = envelope { v, route, method, query, data, layout, blocks };
 //                             fake request passed to the Symfony router, response converted to an AsxResponse
 // asx.web.security ($actions): the route of the envelope must be a token of asx_action(). The route, method and parameters
@@ -36,6 +36,9 @@ final class AsxGateway
     public const ACTION_ATTRIBUTE = '_asx_action';
     // Same action, on the fake requests that follow its redirect
     public const ORIGIN_ATTRIBUTE = '_asx_origin';
+    // Attribute of the fake request: name of the access of asx.api that received the call (the ones without key), null for the browser.
+    // The client cannot write it: the application may rely on it to recognize the caller
+    public const API_ATTRIBUTE = '_asx_api';
     // Attribute of a refused request: HTTP exception thrown by AsxExceptionListener, inside Symfony
     // (error page, profiler and logs of Symfony, as for any other error)
     public const EXCEPTION_ATTRIBUTE = '_asx_exception';
@@ -64,6 +67,8 @@ final class AsxGateway
     private const DEBUG_PATHS = '#^/(_profiler|_wdt)(/|$)#';
 
     private readonly array $messages;
+    /** @var AsxApiGateway[] by name */
+    private readonly array $apis;
 
     /**
      * @param string             $path       the only URL of the application, e.g. /asx (the site root is the same)
@@ -71,7 +76,7 @@ final class AsxGateway
      * @param array<int, string> $messages   messages of the HTTP errors, replacing MESSAGES status by status
      * @param array<string, string[]|string> $allowedIps route prefix => client IPs or CIDR allowed (404 for the others)
      * @param array<string, string> $entries other URLs serving a first page (GET only), URL => start route
-     * @param AsxApiGateway|null $api its routes are never reached from a screen
+     * @param array<string, AsxApiGateway>|AsxApiGateway|null $apis the accesses of asx.api, by name; their routes are never reached from a screen
      * @param AsxActions|null $actions asx.web.security: reads the tokens, the paths are refused; null: off, only paths are accepted
      */
     public function __construct(
@@ -81,10 +86,11 @@ final class AsxGateway
         private readonly bool $debug,
         private readonly array $allowedIps = [],
         private readonly array $entries = [],
-        private readonly ?AsxApiGateway $api = null,
+        array|AsxApiGateway|null $apis = null,
         private readonly ?AsxActions $actions = null,
     ) {
         $this->messages = array_replace(self::MESSAGES, $actions === null ? [] : self::TOKEN_MESSAGES, $messages);
+        $this->apis = is_array($apis) ? $apis : array_filter(['api' => $apis]);
     }
 
     /**
@@ -93,8 +99,10 @@ final class AsxGateway
     public function handle(Request $request, \Closure $symfony): Response
     {
         // Calls of other applications: their own rules, nothing to add in the Kernel
-        if ($this->api !== null && $this->api->supports($request)) {
-            return $this->api->handle($request, $symfony);
+        foreach ($this->apis as $name => $api) {
+            if ($api->supports($request)) {
+                return $api->hasScreens() ? $this->enter((string) $name, $api, $request, $symfony) : $api->handle($request, $symfony);
+            }
         }
 
         $path = $request->getPathInfo();
@@ -117,6 +125,35 @@ final class AsxGateway
         }
 
         return $this->refuse($request, $symfony, new MethodNotAllowedHttpException(['GET', 'POST']));
+    }
+
+    // Access of asx.api without key, e.g. a mobile application: the screens, called by a program and not by a page.
+    // Without page there is no token: the routes are in clear. The ones of the API and of access.ips are never reached.
+    private function enter(string $name, AsxApiGateway $api, Request $request, \Closure $symfony): Response
+    {
+        $request->attributes->set(self::API_ATTRIBUTE, $name);
+        $refusal = $api->refuse($request);
+        if ($refusal === null && !$request->isMethod('POST')) {
+            $refusal = new MethodNotAllowedHttpException(['POST']);
+        }
+
+        return $refusal === null ? $this->dispatch($request, $symfony) : $this->toEnvelope($this->refuse($request, $symfony, $refusal));
+    }
+
+    private function isFromApi(Request $request): bool
+    {
+        return $request->attributes->get(self::API_ATTRIBUTE) !== null;
+    }
+
+    private function isApiRoute(string $route): bool
+    {
+        foreach ($this->apis as $api) {
+            if ($api->isApiRoute($route)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Refused request: handled by Symfony, which throws the exception (AsxExceptionListener) before the router and the firewall
@@ -146,7 +183,7 @@ final class AsxGateway
             return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException('Invalid ASX envelope.')));
         }
         $action = null;
-        if ($this->actions !== null) {
+        if ($this->actions !== null && !$this->isFromApi($request)) {
             if (!preg_match(AsxActions::PATTERN, $envelope['route'])) {
                 return $this->toEnvelope($this->refuse($request, $symfony, new BadRequestHttpException(sprintf('Route "%s" refused by asx.web.security: write it with asx_action().', $envelope['route']))));
             }
@@ -198,7 +235,7 @@ final class AsxGateway
 
         for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
             // The API has its own entry, with its key
-            if ($this->api !== null && $this->api->isApiRoute($fake->getPathInfo())) {
+            if ($this->isApiRoute($fake->getPathInfo())) {
                 return [$this->refuse($request, $symfony, new NotFoundHttpException(sprintf('ASX route "%s" reserved to the API (asx.api).', $fake->getPathInfo()))), $cookies];
             }
 
@@ -251,7 +288,7 @@ final class AsxGateway
         $blocks = $envelope['blocks'] ?? [];
 
         // Internal route only: absolute path, neither host nor scheme, never the gateway itself
-        $isToken = $this->actions !== null && is_string($route) && preg_match(AsxActions::PATTERN, $route);
+        $isToken = $this->actions !== null && !$this->isFromApi($request) && is_string($route) && preg_match(AsxActions::PATTERN, $route);
         if (!is_string($route) || (!$isToken && !preg_match('~^/(?!/)[^\s?#]*$~', $route)) || $route === $this->path) {
             return null;
         }
@@ -290,6 +327,7 @@ final class AsxGateway
         $fake->attributes->set(self::ATTRIBUTE, $partial);
         $fake->attributes->set(self::LAYOUT_ATTRIBUTE, $client['layout'] ?? null);
         $fake->attributes->set(self::BLOCKS_ATTRIBUTE, $client['blocks'] ?? []);
+        $fake->attributes->set(self::API_ATTRIBUTE, $request->attributes->get(self::API_ATTRIBUTE));
 
         return $fake;
     }
@@ -368,7 +406,8 @@ final class AsxGateway
         return $envelope;
     }
 
-    // Client IP (Request::getClientIp: framework.trusted_proxies) allowed for the route, by prefix of access.ips
+    // Client IP (Request::getClientIp: framework.trusted_proxies) allowed for the route, by prefix of access.ips.
+    // From an access of asx.api: never
     private function isAllowed(Request $request, string $route): bool
     {
         // The Symfony router decodes the path: "/%61dmin" is "/admin"
@@ -377,7 +416,7 @@ final class AsxGateway
             $prefix = rtrim($prefix, '/');
             if ($route === $prefix || str_starts_with($route, $prefix.'/')) {
                 $ip = $request->getClientIp();
-                if ($ip === null || !IpUtils::checkIp($ip, (array) $ips)) {
+                if ($this->isFromApi($request) || $ip === null || !IpUtils::checkIp($ip, (array) $ips)) {
                     return false;
                 }
             }

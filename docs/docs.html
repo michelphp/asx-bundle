@@ -121,9 +121,7 @@ Asx.start();</pre>
   <span class="c"># Pages, for the browser</span>
   <span class="k">web:</span>
     <span class="k">path:</span> <span class="v">/asx</span>
-    <span class="k">start_route:</span> <span class="v">/</span>
-    <span class="k">entries:</span>
-      <span class="k">/admin:</span> <span class="v">/admin</span>
+    <span class="k">start_routes:</span> <span class="v">[/, /admin]</span>
     <span class="k">access:</span>
       <span class="k">ips:</span>
         <span class="k">/admin:</span> <span class="v">'%env(json:ADMIN_IPS)%'</span>
@@ -141,9 +139,9 @@ Asx.start();</pre>
   <thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
     <tr><td><code>web.path</code></td><td><code>/asx</code></td><td>The only URL of the application. The site root <code>/</code> serves the same first page.</td></tr>
-    <tr><td><code>web.start_route</code></td><td><code>/</code></td><td>Route rendered on the first page. A redirect from it (login...) is followed.</td></tr>
+    <tr><td><code>web.start_routes</code></td><td><code>[/]</code></td><td>The pages that can be opened by typing their URL in the browser: <code>[/, /admin]</code>. With another URL: <code>{ /: /, /dashboard: /admin/stats }</code>. Replaces <code>start_route</code> and <code>entries</code>, which still work, but not together with it. A redirect from it (login...) is followed.</td></tr>
     <tr><td><code>web.messages</code></td><td>English, see <code>AsxGateway::MESSAGES</code></td><td>Message shown to the user for an HTTP error status, by status. The statuses you give replace the defaults one by one.</td></tr>
-    <tr><td><code>web.entries</code></td><td>none</td><td>Other URLs that serve a first page on GET, each with its own start route (an admin at <code>/admin</code> next to the application at <code>/</code>). The Kernel hands them to the gateway; the next requests still go through <code>path</code>. Any other method on them answers 404.</td></tr>
+    <tr><td><code>web.entries</code></td><td>none</td><td>Former way to write the other <code>start_routes</code>. Other URLs that serve a first page on GET, each with its own start route (an admin at <code>/admin</code> next to the application at <code>/</code>). The Kernel hands them to the gateway; the next requests still go through <code>path</code>. Any other method on them answers 404.</td></tr>
     <tr><td><code>web.security</code></td><td><code>false</code></td><td>Only the tokens given by <code>asx_action()</code> are accepted, a route in clear is refused. See <a href="#tokens">Security by tokens</a>.</td></tr>
     <tr><td><code>web.access.ips</code></td><td>none</td><td>Route prefixes reserved to some client IPs or CIDR ranges: any other IP gets a 404, as for an unknown URL. Checked for every route the gateway reaches (first page, envelope, followed redirects). The IP is <code>Request::getClientIp()</code>: behind a proxy, set <code>framework.trusted_proxies</code>.</td></tr>
   </tbody>
@@ -157,7 +155,7 @@ Asx.start();</pre>
 <table>
   <thead><tr><th>Request</th><th>Answer</th></tr></thead>
   <tbody>
-    <tr><td><code>GET /asx</code>, <code>GET /</code></td><td>First page, full HTML (<code>start_route</code>)</td></tr>
+    <tr><td><code>GET /asx</code>, <code>GET /</code></td><td>First page, full HTML (<code>start_routes</code>)</td></tr>
     <tr><td><code>POST /asx</code> with an envelope</td><td>JSON envelope, or the file for a download</td></tr>
     <tr><td><code>/_profiler</code>, <code>/_wdt</code></td><td>Let through, in debug only</td></tr>
     <tr><td>Any other URL</td><td>404, thrown inside Symfony: its error page, profiler and logs</td></tr>
@@ -369,6 +367,22 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
 <p>From another application, with <code>michel/httpclient</code>:</p>
 <pre>$client = <span class="k">new</span> AsxApiClient(<span class="v">'https://other.app/api'</span>, $key);
 $user = $client->call(<span class="v">'PUT'</span>, <span class="v">'/api/users/12'</span>, data: [<span class="v">'active'</span> => <span class="k">false</span>]);   <span class="c">// AsxApiException if refused</span></pre>
+<h3>Several accesses</h3>
+<p>One application, several callers: give each one a name, the one you want, and its own URL.</p>
+<pre><span class="k">asx:</span>
+  <span class="k">api:</span>
+    <span class="k">partners:</span>
+      <span class="k">path:</span> <span class="v">/api</span>
+      <span class="k">key:</span> <span class="v">'%env(API_KEY)%'</span>
+      <span class="k">ips:</span> <span class="v">'%env(API_TRUSTED_IPS)%'</span>
+    <span class="k">mobile:</span>
+      <span class="k">path:</span> <span class="v">/api/mobile</span></pre>
+<ul>
+  <li><strong>With a key</strong>: a program, which reaches the routes under its <code>path</code>. The key of <code>/api</code> does not open the routes of another access under <code>/api/partner/</code>.</li>
+  <li><strong>Without key</strong>: a mobile application, which reaches the same screens as the browser, with the same envelope and the same answers. It has no page, so the routes are in clear and <code>GET</code> answers 405. It never reaches the API routes, nor the ones of <code>web.access.ips</code>.</li>
+  <li><strong>Who checks it?</strong> Without key, the gateway lets everybody in: your firewall must check the caller, with a token in a header for example, in a stateless firewall. Do not accept the session of the browser there: it would get around <code>web.security</code>.</li>
+  <li><strong>Who is calling?</strong> <code>$request->attributes->get(AsxGateway::API_ATTRIBUTE)</code> gives the name (<code>mobile</code>), or null for the browser. The client cannot write it.</li>
+</ul>
 
 <h2 id="tokens">15. Security by tokens</h2>
 <p>By default, the browser sends the route it wants: <code>data-route="/client/12"</code> can be changed to <code>/client/13</code>. With <code>web.security</code>, it can only send what the server gave it.</p>

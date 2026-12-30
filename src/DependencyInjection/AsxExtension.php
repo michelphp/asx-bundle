@@ -14,6 +14,7 @@ use Michel\AsxBundle\AsxTwigExtension;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Reference;
 
@@ -25,7 +26,9 @@ final class AsxExtension extends Extension
     {
         $config = $this->processConfiguration(new Configuration(), $configs);
         $web = $config['web'];
-        $api = $config['api'];
+        $apis = array_filter($config['api'], fn (array $api) => $api['path'] !== null);
+        $programs = array_filter($apis, fn (array $api) => $api['key'] !== null);
+        $api = reset($programs) ?: ['path' => null, 'key' => '', 'ips' => []];
 
         $container->setParameter('asx.path', $web['path']);
         $container->setParameter('asx.start_route', $web['start_route']);
@@ -36,6 +39,7 @@ final class AsxExtension extends Extension
         // Kept while the security is off: Symfony refuses an env variable (path...) that nothing uses
         $container->setParameter('asx.security.options', $web['security']['options']);
 
+        // First access with a key, the only one in most applications. Null: none
         $container->setParameter('asx.api.path', $api['path']);
         $container->setParameter('asx.api.key', $api['key']);
         $container->setParameter('asx.api.ips', $api['ips']);
@@ -51,12 +55,18 @@ final class AsxExtension extends Extension
             ->addTag('twig.extension');
 
         $container->register(AsxApiGateway::class, AsxApiGateway::class)
-            ->setArguments(['%asx.api.path%', '%asx.api.key%', '%asx.api.ips%']);
+            ->setArguments(['%asx.api.path%', '%asx.api.key%', '%asx.api.ips%', $this->pathsUnder($api['path'], $programs)]);
+        $gateways = [];
+        foreach ($apis as $name => $access) {
+            $gateways[$name] = $access['path'] === $api['path']
+                ? new Reference(AsxApiGateway::class)
+                : new Definition(AsxApiGateway::class, [$access['path'], $access['key'], $access['ips'], $this->pathsUnder($access['path'], $programs)]);
+        }
 
         // Public: the Kernel gets it from the container, before the routing
         $container->register(AsxGateway::class, AsxGateway::class)
             ->setPublic(true)
-            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%', '%asx.entries%', new Reference(AsxApiGateway::class), $actions]);
+            ->setArguments(['%asx.path%', '%asx.start_route%', '%asx.messages%', '%kernel.debug%', '%asx.access.ips%', '%asx.entries%', $gateways, $actions]);
 
         $container->register(AsxRenderer::class, AsxRenderer::class)
             ->setArguments([new Reference('twig'), new Reference('request_stack'), '%asx.path%', $actions]);
@@ -64,6 +74,12 @@ final class AsxExtension extends Extension
         // Before the router (32) and the firewall (8)
         $container->register(AsxExceptionListener::class, AsxExceptionListener::class)
             ->addTag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onKernelRequest', 'priority' => 256]);
+    }
+
+    // URLs of the other accesses under this one: /api/partner under /api. The key of /api does not open their routes
+    private function pathsUnder(?string $path, array $programs): array
+    {
+        return array_values(array_filter(array_column($programs, 'path'), fn (string $other) => $path !== null && str_starts_with($other, $path.'/')));
     }
 
     // The handler is created when a token is read or stored, not at each request
