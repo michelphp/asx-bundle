@@ -35,6 +35,7 @@ final class AsxActionsTest extends TestCase
         $this->testNothingAfterTheEnd();
         $this->testAttributes();
         $this->testAttributesWithoutSecurity();
+        $this->testAttributesInDebug();
         $this->testRenderer();
         $this->testFunctionsAreRegistered();
     }
@@ -138,6 +139,23 @@ final class AsxActionsTest extends TestCase
         }
     }
 
+    private function testAttributesInDebug(): void
+    {
+        $expected = [
+            "asx_action('/client', 'GET', {page: 2})" => '/client?page=2',
+            // Never the data of a POST
+            "asx_action('/cart', 'POST', {id: 12})" => '/cart',
+            "asx_form('/save', 'POST', {tab: 1})" => '/save?tab=1',
+            "asx_src('/doc/1')" => '/doc/1',
+        ];
+        // With and without security
+        foreach ([$this->actions(), new AsxActions(new RequestStack(), null)] as $actions) {
+            foreach ($expected as $call => $shown) {
+                $this->assertStringContains($this->html($actions, $call, true), ' data-asx-debug="'.$shown.'"');
+            }
+        }
+    }
+
     private function testRenderer(): void
     {
         // Security off: the screen gives its path
@@ -175,7 +193,7 @@ final class AsxActionsTest extends TestCase
         $kernel = new TestKernel('test', true);
         $kernel->boot();
         $twig = $kernel->getContainer()->get('test.service_container')->get('twig');
-        $this->assertStrictEquals('<a data-route="/client/12">', $twig->createTemplate("<a {{ asx_action('/client/12') }}>")->render());
+        $this->assertStrictEquals('<a data-route="/client/12" data-asx-debug="/client/12">', $twig->createTemplate("<a {{ asx_action('/client/12') }}>")->render());
         $kernel->shutdown();
     }
 
@@ -187,17 +205,17 @@ final class AsxActionsTest extends TestCase
         return new AsxActions($this->stack, fn () => throw new \LogicException('Nothing is stored while the page is rendered.'));
     }
 
-    private function twig(AsxActions $actions, array $templates): Environment
+    private function twig(AsxActions $actions, array $templates, bool $debug = false): Environment
     {
         $twig = new Environment(new ArrayLoader($templates), ['autoescape' => 'html', 'strict_variables' => true]);
-        $twig->addExtension(new AsxTwigExtension($actions));
+        $twig->addExtension(new AsxTwigExtension($actions, $debug));
 
         return $twig;
     }
 
-    private function html(AsxActions $actions, string $call): string
+    private function html(AsxActions $actions, string $call, bool $debug = false): string
     {
-        return $this->twig($actions, ['t' => '{{ '.$call.' }}'])->render('t');
+        return $this->twig($actions, ['t' => '{{ '.$call.' }}'], $debug)->render('t');
     }
 
     private function assertThrows(string $class, \Closure $call): void

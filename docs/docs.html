@@ -266,7 +266,7 @@ Asx.start();</pre>
 <table>
   <thead><tr><th>Method</th><th>Use</th></tr></thead>
   <tbody>
-    <tr><td><code>Asx.start()</code></td><td>Binds the listeners, reads <code>data-asx-path</code>; after F5, reloads the screen the user was on. If the server refuses it (deleted, forbidden...), it is forgotten and the start page stays.</td></tr>
+    <tr><td><code>Asx.start()</code></td><td>Binds the listeners, reads <code>data-asx-path</code>; after F5, reloads the screen the user was on. If the server refuses it (deleted, forbidden...), it is forgotten and the start page stays. A plain link to the same URL shows the start page.</td></tr>
     <tr><td><code>Asx.navigate(route, query)</code></td><td>GET navigation from your code.</td></tr>
     <tr><td><code>Asx.submit(form, submitter)</code></td><td>Sends a form from your code.</td></tr>
     <tr><td><code>Asx.send(request, options)</code></td><td>Any request: <code>{route, method, query, data}</code>, <code>options.history</code> = <code>push</code>, <code>replace</code> or <code>none</code>.</td></tr>
@@ -340,6 +340,8 @@ Asx.confirm = (text) => myModal(text);  <span class="c">// must return Promise&l
 <h2 id="debug">13. Debugging</h2>
 <p>The profiler and the toolbar paths are let through in debug. Each fake request has its own profile: in debug the envelope carries <code>debug.profiler</code>, the link to it, and the client writes it in the console with any failure.</p>
 <pre>ASX: POST /client/save → 500  [{type: 'error', text: '...'}]  http://localhost/_profiler/a1b2c3</pre>
+<p>In debug, <code>asx_action()</code>, <code>asx_form()</code> and <code>asx_src()</code> also print the real route in <code>data-asx-debug</code>, and the client adds it to the URL of the request with the query, to read them in the network tab. Display only: the server never reads this URL. The data of a POST is never added.</p>
+<pre>POST /asx?_asxdebug=GET+/client/12&amp;tab=orders</pre>
 <p>A block sent by the server but missing from the page writes <code>ASX: block not found "name"</code> in the console.</p>
 
 <h2 id="api">14. API mode</h2>

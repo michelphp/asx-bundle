@@ -13,9 +13,10 @@ use Twig\TwigFunction;
 //   <img {{ asx_src('/document/12/preview') }}>
 // asx.web.security off: the route, as written by hand. On: a token, and the parameters stay on the server. The method is
 // written in both: the client needs it, the server uses the one it stored.
+// In debug, data-asx-debug holds the real route and its query: asx.js shows them in the URL of the request, nothing reads them.
 final class AsxTwigExtension extends AbstractExtension
 {
-    public function __construct(private readonly AsxActions $actions)
+    public function __construct(private readonly AsxActions $actions, private readonly bool $debug = false)
     {
     }
 
@@ -34,7 +35,7 @@ final class AsxTwigExtension extends AbstractExtension
         $isGet = strtoupper($method) === 'GET';
         $action = $this->actions->create($route, $method, $isGet ? $params : [], $isGet ? [] : $params, $this->once($options));
 
-        return $this->attributes(['data-route' => $action, 'data-method' => $isGet ? null : strtoupper($method)], $params);
+        return $this->attributes(['data-route' => $action, 'data-method' => $isGet ? null : strtoupper($method)] + $this->debug($route, $isGet ? $params : []), $params);
     }
 
     // Form or submit button. $params: query, whatever the method; the fields are the data
@@ -43,13 +44,19 @@ final class AsxTwigExtension extends AbstractExtension
         $action = $this->actions->create($route, $method, $params, [], $this->once($options));
 
         // Always written: a submit button does not take the method of its form
-        return $this->attributes(['data-route' => $action, 'data-method' => strtoupper($method)], $params);
+        return $this->attributes(['data-route' => $action, 'data-method' => strtoupper($method)] + $this->debug($route, $params), $params);
     }
 
     // Image, iframe...: file loaded by the client when the element is rendered
     public function src(string $route, array $query = []): string
     {
-        return $this->attributes(['data-asx-src' => $this->actions->create($route, 'GET', $query)], $query);
+        return $this->attributes(['data-asx-src' => $this->actions->create($route, 'GET', $query)] + $this->debug($route, $query), $query);
+    }
+
+    // The data of a POST is never shown: URLs are kept in logs
+    private function debug(string $route, array $query): array
+    {
+        return $this->debug ? ['data-asx-debug' => $route.($query === [] ? '' : '?'.http_build_query($query))] : [];
     }
 
     private function once(array $options): ?bool

@@ -51,7 +51,7 @@ final class AsxExtension extends Extension
             ->setArguments([new Reference('request_stack'), $isSecured ? $this->loadSecurity($web['security'], $container) : null]);
 
         $container->register(AsxTwigExtension::class, AsxTwigExtension::class)
-            ->setArguments([new Reference(AsxActions::class)])
+            ->setArguments([new Reference(AsxActions::class), '%kernel.debug%'])
             ->addTag('twig.extension');
 
         $container->register(AsxApiGateway::class, AsxApiGateway::class)

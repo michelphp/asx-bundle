@@ -76,6 +76,10 @@ export default class Asx {
         Asx.#loadSources(document);
 
         const route = document.body.dataset.asxRoute;
+        // Plain link to the URL already shown: the browser keeps the state of the last screen, but the user asked for the start page
+        if (history.state?.route && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+            history.replaceState(null, '');
+        }
         const previous = history.state;
 
         // Reload (F5): the start page is served, go back to the screen the user was on
@@ -165,7 +169,7 @@ export default class Asx {
         Asx.#loading(true);
 
         try {
-            const response = await fetch(Asx.endpoint, {
+            const response = await fetch(Asx.#url(request), {
                 method: 'POST',
                 headers: Asx.#headers(request),
                 body: Asx.#encode(request),
@@ -411,6 +415,35 @@ export default class Asx {
         }
 
         Asx.send({route: event.state.route, method: 'GET', query: event.state.query ?? {}, data: {}}, {history: 'none'});
+    }
+
+    /**
+     * URL of the request. In debug, the route and the query are added to read them in the network tab:
+     * /asx?_asxdebug=GET /client/12&tab=orders. Display only: the server reads the envelope, never this URL.
+     * Debug = the page holds data-asx-debug (asx_action() in Twig). The data of a POST is never added: URLs are kept in logs.
+     */
+    static #url(request) {
+        if (request === null || !document.querySelector('[data-asx-debug]')) {
+            return Asx.endpoint;
+        }
+
+        const name = CSS.escape(request.route ?? '');
+        const source = document.querySelector(`[data-route="${name}"][data-asx-debug], [data-asx-src="${name}"][data-asx-debug]`);
+        const [route, search] = (source?.dataset.asxDebug ?? request.route ?? '').split('?');
+        const params = new URLSearchParams(search);
+        const add = (key, value) => {
+            if (value !== null && typeof value === 'object') {
+                Object.entries(value).forEach(([child, item]) => add(`${key}[${child}]`, item));
+            } else {
+                params.set(key, value ?? '');
+            }
+        };
+        Object.entries(request.query ?? {}).forEach(([key, value]) => add(key, value));
+        // Symfony reads it in the URL of a POST
+        params.delete('_method');
+
+        const debug = new URLSearchParams({_asxdebug: `${request.method ?? 'GET'} ${route}`});
+        return `${Asx.endpoint}?${[debug, params].filter(String).join('&').replaceAll('%2F', '/')}`;
     }
 
     static #headers(request) {
